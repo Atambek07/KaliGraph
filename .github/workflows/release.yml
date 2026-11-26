@@ -1,0 +1,107 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  web:
+    name: Build Web
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web
+        run: npm run build
+
+      - name: Create web archive
+        run: zip -r kalligraf-web.zip dist
+
+      - name: Upload web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kalligraf-web
+          path: kalligraf-web.zip
+          retention-days: 30
+
+  android:
+    name: Build Android
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build mobile
+        run: npm run build:mobile
+
+      - name: Build Android APK
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File android/build.ps1
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kalligraf-android
+          path: android/Kalligraf.apk
+          retention-days: 30
+
+  publish:
+    name: Publish Release
+    needs: [web, android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download web artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: kalligraf-web
+          path: artifacts
+
+      - name: Download android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: kalligraf-android
+          path: artifacts
+        continue-on-error: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/kalligraf-web.zip
+            artifacts/Kalligraf.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # ВАЖНО: Для публичных релизов необходим кастомный keystore.
+      # Текущая сборка использует debug keystore, что не подходит для
+      # публикации в Google Play или распространения пользователям.
+      # Настройте секреты KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
+      # и обновите android/build.ps1 для подписи релизным keystore.

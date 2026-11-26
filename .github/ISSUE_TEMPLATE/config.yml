@@ -1,0 +1,6 @@
+blank_issues_enabled: false
+
+contact_links:
+  - name: 🔒 Сообщить о проблеме безопасности
+    url: https://github.com/atambek/kalligraf/security/advisories/new
+    about: Используйте этот канал для уязвимостей (XSS, RCE, утечки данных). Не создавайте публичный Issue.

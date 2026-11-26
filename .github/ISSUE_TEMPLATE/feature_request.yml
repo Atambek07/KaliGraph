@@ -1,0 +1,55 @@
+name: 💡 Предложение функции
+description: Предложить новую возможность или улучшение для Kalligraf
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо за идею! Опишите предложение чётко и кратко.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Проблема / Мотивация
+      description: Какую проблему решает эта функция? Почему она нужна?
+      placeholder: |
+        Сейчас пользователи не могут экспортировать каллиграфию в SVG,
+        что мешает печати высокого качества.
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Предлагаемое решение
+      description: Как вы видите реализацию? Опишите желаемое поведение.
+      placeholder: |
+        Добавить кнопку "Экспорт в SVG" в меню инструментов.
+        При нажатии генерировать SVG из текущего холста и предлагать скачать.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Альтернативы
+      description: Какие обходные пути или альтернативы вы рассматривали?
+      placeholder: |
+        Можно делать скриншот, но качество низкое.
+        Можно добавить export в canvas.toDataURL('image/svg+xml').
+    validations:
+      required: false
+
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Приоритет
+      description: Насколько это важно для вас?
+      options:
+        - Low (хотелось бы когда-нибудь)
+        - Medium (нужно в ближайших релизах)
+        - High (блокирует работу / критично)
+        - Critical (без этого проект неюзабелен)
+    validations:
+      required: true
