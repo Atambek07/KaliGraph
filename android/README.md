@@ -73,6 +73,8 @@ flowchart LR
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
+На Linux то же самое делает `bash android/build.sh` (SDK в `~/Android/Sdk` или `$ANDROID_HOME`).
+
 Команда запускается из папки `android/`. Что делает скрипт по шагам:
 
 | Шаг | Действие |

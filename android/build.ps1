@@ -44,9 +44,9 @@ Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::Open("$w\app.unsigned.apk", 'Update')
 [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, "$w\dex\classes.dex", 'classes.dex') | Out-Null
 # интерфейс: в APK пути пишутся только с прямой косой чертой
-$root = (Resolve-Path "$w\assets").Path
-Get-ChildItem $root -Recurse -File | ForEach-Object {
-  $name = 'assets/' + $_.FullName.Substring($root.Length + 1).Replace('\', '/')
+# имя считаем от папки kalligraf-apk-build, а не по длине пути: короткое имя TEMP (ATAMBE~1) сбивало отсчёт → assets/ts/www
+Get-ChildItem "$w\assets" -Recurse -File | ForEach-Object {
+  $name = 'assets/' + ($_.FullName -replace '^.*?\\kalligraf-apk-build\\assets\\', '').Replace('\', '/')
   [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $_.FullName, $name) | Out-Null
 }
 $zip.Dispose()
