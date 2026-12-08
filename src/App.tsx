@@ -248,7 +248,9 @@ function TopBar() {
     try {
       const baud = await connectSerial(prof.baud, () => {});
       s.updateProfile({ baud });
-      s.notify(`Машина подключена (${baud})`, 'success');
+      if (ctl.status.state.startsWith('Hold'))
+        s.notify('Машина стоит на паузе: в ней остались команды прошлого письма (страницу перезагрузили или закрыли во время письма). Чтобы их отменить, нажмите «Сброс» в «Пульте», потом «Ручка вверх».', 'error');
+      else s.notify(`Машина подключена (${baud})`, 'success');
       if (!s.wizardDone) s.setState({ wizardOpen: true });
     } catch (e) {
       const m = (e as Error).message;

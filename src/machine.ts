@@ -68,12 +68,16 @@ export async function connectSerial(preferredBaud: number, log: (s: string) => v
       throw new Error('Не удалось открыть порт: ' + msg);
     }
     await ctl.attach(t);
-    // Проверка ответа
-    const ok = await Promise.race([
-      ctl.command('$I').then(() => true).catch(() => false),
-      new Promise<boolean>((r) => setTimeout(() => r(false), 1500)),
-    ]);
-    if (ok || ctl.version) {
+    // Проверка ответа по отчёту о состоянии «?»: GRBL отвечает на него всегда. На «$I» плата на паузе
+    // с полным буфером молчит (ждёт места в планировщике) — так было после перезагрузки страницы во время письма.
+    const ok = await new Promise<boolean>((r) => {
+      const t0 = Date.now();
+      const iv = setInterval(() => {
+        const alive = !!ctl.version || !['Unknown', 'Disconnected'].includes(ctl.status.state);
+        if (alive || Date.now() - t0 > 1500) { clearInterval(iv); r(alive); }
+      }, 50);
+    });
+    if (ok) {
       log(`Машина ответила на скорости ${baud}${ctl.version ? ': ' + ctl.version : ''}`);
       return baud;
     }
