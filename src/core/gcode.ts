@@ -32,6 +32,8 @@ export interface MachineProfile {
   safetyMargin: number;   // мм
   restAfterMin: number;   // напоминание об отдыхе моторов, мин (0 — выкл.)
   streaming: 'count' | 'simple';
+  /** На длинных переездах (новая строка, другая страница) ручка поднимается выше на столько мм. 0 — выкл. */
+  liftHigh?: number;
   /** Поворот листа на столе на время задания (не настройка машины, в профиль не сохраняется). */
   sheetTurn?: SheetTurn;
   /** Ширина повёрнутого листа, мм (нужна для поворота). */
@@ -63,7 +65,7 @@ export function defaultProfile(): MachineProfile {
     drawSpeed: 3000, travelSpeed: 5000, accel: 500,
     workW: 180, workH: 250, origin: 'top-left', invertX: false, invertY: true, swapXY: false,
     scaleX: 1, scaleY: 1, offsetX: 0, offsetY: 0, useG0ForTravel: true, safetyMargin: 0,
-    restAfterMin: 40, streaming: 'count',
+    restAfterMin: 40, streaming: 'count', liftHigh: 3,
     ...guangkuProfile(),
   };
 }
@@ -130,8 +132,25 @@ export interface GcodeJob {
   sheetH: number;
 }
 
+/** Переезд длиннее этого (мм) — новая строка или другая страница: ручку поднимаем выше. */
+const LONG_TRAVEL = 12;
+
+/** Сдвинуть Z в командах ручки на d мм (строки без Z не меняются). */
+export function shiftPenZ(cmds: string, d: number): string {
+  return cmds.split(/\r?\n/).map((l) => l.replace(/Z\s*(-?\d*\.?\d+)/i, (_, z) => `Z${fmt(parseFloat(z) + d)}`)).join('\n');
+}
+
+/** Команды «высокого» подъёма: дальше от бумаги на liftHigh мм. Пусто, если ручка не на Z. */
+export function penHighUp(prof: MachineProfile): string[] {
+  const zu = zOf(prof.penUp), zd = zOf(prof.penDown), h = prof.liftHigh ?? 0;
+  if (zu === null || zd === null || h <= 0 || zu === zd) return [];
+  return lines(shiftPenZ(prof.penUp, Math.sign(zu - zd) * h));
+}
+
 export function generateGcode(job: GcodeJob, prof: MachineProfile): string[] {
   const out: string[] = [];
+  const high = penHighUp(prof);
+  let last: Pt = [0, 0];
   const up = () => {
     out.push(...lines(prof.penUp));
     if (prof.penUpDelay > 0) out.push(`G4 P${fmt(prof.penUpDelay)}`);
@@ -148,11 +167,14 @@ export function generateGcode(job: GcodeJob, prof: MachineProfile): string[] {
     if (!first && sec.pauseMessage) {
       up();
       out.push('G0 X0 Y0', `; ${sec.pauseMessage}`, 'M0');
+      last = [0, 0];
     }
     first = false;
     for (const p of sec.paths) {
       if (!p.points.length) continue;
       const [sx, sy] = toMachine(p.points[0], prof, job.sheetH);
+      // длинный переезд: ручка выше, чтобы не цеплять толстую сторону тетради
+      if (high.length && Math.hypot(sx - last[0], sy - last[1]) > LONG_TRAVEL) out.push(...high);
       out.push(prof.useG0ForTravel ? `G0 X${fmt(sx)} Y${fmt(sy)}` : `G1 X${fmt(sx)} Y${fmt(sy)} F${prof.travelSpeed}`);
       down();
       let feedSet = false;
@@ -161,6 +183,7 @@ export function generateGcode(job: GcodeJob, prof: MachineProfile): string[] {
         const [x, y] = toMachine(pts[i], prof, job.sheetH);
         out.push(`G1 X${fmt(x)} Y${fmt(y)}${feedSet ? '' : ` F${prof.drawSpeed}`}`);
         feedSet = true;
+        last = [x, y];
       }
       up();
     }

@@ -62,6 +62,8 @@ export function PenHeight() {
       <div className="grid2">
         <Num label="Ручка пишет при Z, мм" value={zDown} step={0.1} min={-50} max={50} onChange={(v) => save(v, zUp)} />
         <Num label="Ручка поднята при Z, мм" value={zUp} step={0.1} min={-50} max={50} onChange={(v) => save(zDown, v)} />
+        <Num label="Выше на длинных переездах, мм" value={prof.liftHigh ?? 0} step={0.5} min={0} max={10} onChange={(v) => up({ liftHigh: v })}
+          title="Новая строка, другая страница: ручка поднимается выше, чтобы не чертить по толстой стороне тетради" />
       </div>
       <button className="btn small" style={{ marginBottom: 10 }} title="Если «Поднять» опускает ручку, а «Опустить» поднимает"
         onClick={() => { save(zUp, zDown); notify(`Поменял: пишет при Z = ${zUp}, поднята при Z = ${zDown}`, 'success'); }}>

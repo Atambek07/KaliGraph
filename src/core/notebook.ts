@@ -41,11 +41,12 @@ export function spreadGuides(nb: NotebookSize = NOTEBOOK) {
 /**
  * Поля страницы для раскладки. Раскладываем как левую страницу (поле слева),
  * правую потом сдвигаем: ширина строк у обеих одинаковая.
- * Базовая линия первой строки лежит на третьей линии клетки, дальше строки идут через клетку.
+ * Базовая линия первой строки лежит на второй линии клетки, дальше строки идут через клетку.
  */
 export function notebookOptions(opts: TextOptions, nb: NotebookSize = NOTEBOOK): TextOptions {
-  const top = Math.max(1, 3 * CELL - opts.size);
-  return { ...opts, pageNumbers: false, margins: { top, bottom: CELL, left: nb.field + GAP, right: nb.inner } };
+  // первая строка — на 2-й линии клетки, внизу остаётся 3 клетки
+  const top = Math.max(1, 2 * CELL - opts.size);
+  return { ...opts, pageNumbers: false, margins: { top, bottom: 2 * CELL, left: nb.field + GAP, right: nb.inner } };
 }
 
 export function notebookLines(opts: TextOptions, nb: NotebookSize = NOTEBOOK): number {

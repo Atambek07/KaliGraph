@@ -1,8 +1,9 @@
 // Телефонная версия: жёсткий предел скорости. Ни одна команда не уходит на машину быстрее MAX_F.
-import { defaultProfile, penFeed, withPenFeed, type MachineProfile } from '../core/gcode';
+import { defaultProfile, penFeed, shiftPenZ, withPenFeed, type MachineProfile } from '../core/gcode';
+import { PEN_F } from '../edition';
 import type { Transport } from '../grbl/transport';
 
-export const MAX_F = 2000; // мм/мин (по просьбе пользователя; было 600)
+export const MAX_F = 8000; // мм/мин — максимум, как в рабочем G-коде GUANGKU (было 2000, ещё раньше 600)
 
 /**
  * Привести строку G-кода к пределу скорости:
@@ -28,13 +29,19 @@ function addF(s: string, max: number) {
   return i < 0 ? `${s.trimEnd()} F${max}` : `${s.slice(0, i).trimEnd()} F${max} ${s.slice(i)}`;
 }
 
-/** Профиль машины для телефона: настройки GUANGKU, все скорости ≤ предела, переезды через G1. */
-export function mobileProfile(speed: number, swapPen: boolean): MachineProfile {
+/**
+ * Профиль машины для телефона: настройки GUANGKU, все скорости ≤ предела, переезды через G1.
+ * press — ручка опускается глубже на столько мм (тонкая сторона тетради), lift — выше на длинных переездах.
+ */
+export function mobileProfile(speed: number, swapPen: boolean, press = 0, lift = 3): MachineProfile {
   const base = defaultProfile();
   const v = Math.max(50, Math.min(MAX_F, Math.round(speed)));
   let p: MachineProfile = { ...base, drawSpeed: v, travelSpeed: v, useG0ForTravel: false, workW: 210, workH: 300, offsetX: 0, offsetY: 0 };
   if (swapPen) p = { ...p, penUp: base.penDown, penDown: base.penUp };
-  return { ...p, ...withPenFeed(p, Math.min(MAX_F, penFeed(p) ?? MAX_F)) };
+  const zu = /Z\s*(-?\d*\.?\d+)/i.exec(p.penUp), zd = /Z\s*(-?\d*\.?\d+)/i.exec(p.penDown);
+  if (press && zu && zd) p = { ...p, penDown: shiftPenZ(p.penDown, Math.sign(parseFloat(zd[1]) - parseFloat(zu[1])) * press) };
+  p = { ...p, liftHigh: lift };
+  return penFeed(p) === null ? p : { ...p, ...withPenFeed(p, Math.min(MAX_F, PEN_F)) };
 }
 
 /**

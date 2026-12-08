@@ -40,12 +40,12 @@ type Theme = 'auto' | 'light' | 'dark';
 interface Saved { name: string; text: string }
 interface Settings {
   fmt: Fmt; text: string; fontId: string; size: Size; speed: number; swap: boolean; accuracy: number;
-  startLine: number; startPage: number; turn: SheetTurn; saved: Saved[]; recent: string[]; theme: Theme; big: boolean; sound: boolean;
+  startLine: number; startPage: number; turn: SheetTurn; press: number; lift: number; saved: Saved[]; recent: string[]; theme: Theme; big: boolean; sound: boolean;
 }
 const DEFAULTS: Settings = {
   fmt: 'nb', text: 'Привет! Это Каллиграф на телефоне.\nНапишите сюда текст и нажмите «Писать».',
   fontId: 'hw-caveat', size: 'm', speed: MAX_F, swap: false, accuracy: 7,
-  startLine: 1, startPage: 0, turn: 'rail', recent: [], theme: 'auto', big: false, sound: true,
+  startLine: 1, startPage: 0, turn: 'rail', press: 1, lift: 3, recent: [], theme: 'auto', big: false, sound: true,
   saved: [
     { name: 'Заявление', text: 'Директору\nот ученика\n\nЗаявление.\n\nПрошу ' },
     { name: 'Конспект', text: 'Тема: \n\n1. \n2. \n3. ' },
@@ -62,10 +62,10 @@ function loadSettings(): Settings {
 }
 
 /** То, что нужно, чтобы заново собрать ту же программу и продолжить после обрыва. */
-type Snap = Pick<Settings, 'fmt' | 'text' | 'fontId' | 'size' | 'swap' | 'accuracy' | 'startLine'> & Partial<Pick<Settings, 'startPage' | 'turn'>>;
+type Snap = Pick<Settings, 'fmt' | 'text' | 'fontId' | 'size' | 'swap' | 'accuracy' | 'startLine'> & Partial<Pick<Settings, 'startPage' | 'turn' | 'press' | 'lift'>>;
 /** startedAt — старт прерванного потока: сброс платы после него сбивает начало листа (0 — неизвестно). */
 interface ResumeInfo { snap: Snap; acked: number; total: number; startedAt?: number }
-const snapOf = (s: Settings): Snap => ({ fmt: s.fmt, text: s.text, fontId: s.fontId, size: s.size, swap: s.swap, accuracy: s.accuracy, startLine: s.startLine, startPage: s.startPage, turn: s.turn });
+const snapOf = (s: Settings): Snap => ({ fmt: s.fmt, text: s.text, fontId: s.fontId, size: s.size, swap: s.swap, accuracy: s.accuracy, startLine: s.startLine, startPage: s.startPage, turn: s.turn, press: s.press, lift: s.lift });
 function loadResume(): ResumeInfo | null {
   try { return JSON.parse(localStorage.getItem(RESUME_KEY) || 'null'); } catch { return null; }
 }
@@ -147,7 +147,7 @@ export function MobileApp() {
   useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch { /* нет места */ } }, [st]);
   useEffect(() => { if (msg) { const t = setTimeout(() => setMsg(null), msg.bad ? 6000 : 3000); return () => clearTimeout(t); } }, [msg]);
 
-  const prof = useMemo(() => mobileProfile(MAX_F, st.swap), [st.swap]); // скорость всегда максимальная (2000)
+  const prof = useMemo(() => mobileProfile(MAX_F, st.swap, st.press, st.lift), [st.swap, st.press, st.lift]); // скорость всегда максимальная
   const deferred = useDeferredValue(st);
   const job = useMemo(() => prepare(deferred, prof, userFonts), [deferred, prof, userFonts]);
   const pg = Math.min(page, job.pages.length - 1);
@@ -242,7 +242,8 @@ export function MobileApp() {
     // после сброса платы координаты обнулились там, где стоит ручка
     if (ctl.originLostSince(resume.startedAt ?? 0))
       return setMsg({ text: 'Плата перезагрузилась, и её координаты сбросились. На «Пульте» поставьте ручку в начало листа и нажмите «Здесь начало листа», затем «Продолжить».', bad: true });
-    const rprof = mobileProfile(MAX_F, resume.snap.swap);
+    // у старых снимков нажима и высокого подъёма не было — собираем ту же программу без них
+    const rprof = mobileProfile(MAX_F, resume.snap.swap, resume.snap.press ?? 0, resume.snap.lift ?? 0);
     const full = prepare(resume.snap, rprof, userFonts).lines;
     const plan = resumePlan(full, resume.acked, rprof);
     startJob(plan.lines, { kind: 'write', snap: resume.snap, headLen: plan.headLen, from: plan.from, total: full.length });
@@ -495,6 +496,21 @@ function Pult({ prof, st, set, running, guard, setMsg }: {
         Перед письмом: поставьте ручку кнопками в <b>левый верхний угол листа</b> и нажмите «Здесь начало листа».
         Если «Ручка вниз» поднимает ручку — нажмите «Поменять верх/низ».
       </div>
+
+      <div className="m-section">Ручка и тетрадь</div>
+      <div className="m-stepper">
+        <span>Нажим глубже, мм</span>
+        <button className="m-btn small" disabled={running || st.press <= 0} onClick={() => set({ press: Math.max(0, +(st.press - 0.5).toFixed(1)) })}>−</button>
+        <b>{st.press}</b>
+        <button className="m-btn small" disabled={running || st.press >= 3} onClick={() => set({ press: Math.min(3, +(st.press + 0.5).toFixed(1)) })}>＋</button>
+      </div>
+      <div className="m-stepper">
+        <span>Подъём на переездах, мм</span>
+        <button className="m-btn small" disabled={running || st.lift <= 0} onClick={() => set({ lift: Math.max(0, st.lift - 1) })}>−</button>
+        <b>{st.lift}</b>
+        <button className="m-btn small" disabled={running || st.lift >= 6} onClick={() => set({ lift: Math.min(6, st.lift + 1) })}>＋</button>
+      </div>
+      <div className="m-hint">Если ручка не дописывает на тонкой стороне тетради — добавьте нажим. Если чертит линии при переходе на новую строку или другую страницу — добавьте подъём.</div>
 
       <div className="m-section">Вид и сигналы</div>
       <div className="m-seg small">
