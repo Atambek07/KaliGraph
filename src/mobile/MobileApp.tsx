@@ -90,7 +90,8 @@ const SIZES: Record<Fmt, Record<Size, [number, number]>> = {
 function textOptions(st: Pick<Settings, "fmt" | "size" | "accuracy">): TextOptions {
   const [size, lineHeight] = SIZES[st.fmt][st.size];
   const margins = st.fmt === 'nb' ? { top: 10, bottom: 5, left: 5, right: 25 } : defaultTextOptions.margins;
-  return { ...defaultTextOptions, size, lineHeight, margins, indent: 10, accuracy: st.accuracy };
+  // пробел ×1.5: при ×1 мелкий почерк на бумаге читается почти слитно
+  return { ...defaultTextOptions, size, lineHeight, margins, indent: 10, accuracy: st.accuracy, wordSpacing: 1.5 };
 }
 
 function gridPaths(w: number, h: number, step: number): Path[] {
