@@ -66,6 +66,22 @@ export function nextStart(end: { page: number; line: number }): NotebookStart {
   return { page: end.page % 2, line: end.line };
 }
 
+/**
+ * Текст конспекта — как пишет студент: без разметки Markdown (### заголовки, *звёздочки*, \. экраны)
+ * и без пустых строк между абзацами (абзац и так начинается с новой строки и красной строки).
+ */
+export function cleanNotes(text: string): string {
+  return text.replace(/\r/g, '').split('\n')
+    .map((l) => l
+      .replace(/^\s*#{1,6}\s*/, '')                       // ### Заголовок
+      .replace(/^\s*[*•]\s*(?=\S)/, '– ')                  // * пункт списка
+      .replace(/(\*\*|__)(.+?)\1/g, '$2')                 // **жирный**
+      .replace(/\\([.()\-#*_!+[\]])/g, '$1')             // 1\. → 1. (но \$ — знак доллара — оставляем)
+      .trimEnd())
+    .filter((l) => l.trim())
+    .join('\n');
+}
+
 export interface NotebookLayout extends LayoutResult {
   /** Разворот за разворотом, координаты разворота (как читаем). */
   pages: LaidOutPage[];
@@ -80,7 +96,7 @@ export function layoutNotebook(text: string, font: Font, opts: TextOptions, star
   // пропуск до места старта — пустыми строками (у пустых строк нет штрихов)
   const pad = page * perPage + line;
   // хвостовые пустые строки не сдвигают «где кончился текст»
-  const lay = layoutText('\n'.repeat(pad) + text.replace(/\s+$/, ''), font, o, { w: nb.pageW, h: nb.pageH }, fallback);
+  const lay = layoutText('\n'.repeat(pad) + cleanNotes(text), font, o, { w: nb.pageW, h: nb.pageH }, fallback);
   // правая страница зеркальна: от корешка отступ inner, красное поле у внешнего (правого) края
   const dx = nb.pageW + nb.inner - (nb.field + GAP);
   const pages: LaidOutPage[] = [];

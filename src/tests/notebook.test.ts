@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { builtinFonts } from '../core/font';
-import { defaultTextOptions } from '../core/layout';
+import { defaultTextOptions, layoutText } from '../core/layout';
 import { defaultProfile, fromMachine, generateGcode, outOfBounds, toMachine, toWork, type MachineProfile } from '../core/gcode';
-import { NOTEBOOK, layoutNotebook, nextStart, notebookLines, notebookOptions, pickStart, spreadProfile, spreadSize } from '../core/notebook';
+import { NOTEBOOK, cleanNotes, layoutNotebook, nextStart, notebookLines, notebookOptions, pickStart, spreadProfile, spreadSize } from '../core/notebook';
 import { bboxOf } from '../core/geometry';
 import { lockProfile } from '../edition';
 
@@ -80,5 +80,13 @@ describe('конспект: разворот тетради', () => {
     expect(bad.every((i) => lay.pages[0].paths[i].points.some(([x]) => x < W - 300))).toBe(true);
     // от линии поля — весь текст разворота в ходе машины, в обе стороны
     for (const turn of ['rail', 'clips'] as const) expect(outOfBounds(lay.pages[0].paths, spreadProfile(defaultProfile(), turn), H)).toEqual([]);
+  });
+
+  it('конспект без Markdown и пустых строк — как пишет студент', () => {
+    const md = '### ПРЕПАРИРОВАНИЕ ЗУБОВ\n\n### 1\\. Общая характеристика\n\nКоронка — это **несъёмная** конструкция.\n\n*Изготавливается из гильзы.\n* Имеет толщину.\nЦена \\$5, формула $x^2$\n\n\n';
+    expect(cleanNotes(md)).toBe('ПРЕПАРИРОВАНИЕ ЗУБОВ\n1. Общая характеристика\nКоронка — это несъёмная конструкция.\n– Изготавливается из гильзы.\n– Имеет толщину.\nЦена \\$5, формула $x^2$');
+    const withGaps = layoutNotebook(md.repeat(20), font, opts, { page: 0, line: 0 });
+    const plain = layoutText(md.repeat(20), font, notebookOptions(opts), { w: NOTEBOOK.pageW, h: NOTEBOOK.pageH });
+    expect(withGaps.lines).toBeLessThan(plain.lines); // пустые строки больше не тратят место
   });
 });
