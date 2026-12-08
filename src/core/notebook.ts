@@ -44,9 +44,9 @@ export function spreadGuides(nb: NotebookSize = NOTEBOOK) {
  * Базовая линия первой строки лежит на второй линии клетки, дальше строки идут через клетку.
  */
 export function notebookOptions(opts: TextOptions, nb: NotebookSize = NOTEBOOK): TextOptions {
-  // первая строка — на 2-й линии клетки, внизу остаётся 3 клетки
+  // первая строка — на 2-й линии клетки; снизу свободно 4 клетки и больше (на толстой стороне тетради низ не дописывается)
   const top = Math.max(1, 2 * CELL - opts.size);
-  return { ...opts, pageNumbers: false, margins: { top, bottom: 2 * CELL, left: nb.field + GAP, right: nb.inner } };
+  return { ...opts, pageNumbers: false, margins: { top, bottom: 4 * CELL, left: nb.field + GAP, right: nb.inner } };
 }
 
 export function notebookLines(opts: TextOptions, nb: NotebookSize = NOTEBOOK): number {
