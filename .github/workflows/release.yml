@@ -41,7 +41,7 @@ jobs:
 
   android:
     name: Build Android
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     continue-on-error: true
     steps:
       - name: Checkout repository
@@ -56,12 +56,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build mobile
-        run: npm run build:mobile
+      # постоянный ключ подписи: иначе каждый релиз подписан новым и не ставится поверх старого
+      - name: Restore keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: echo "$KEYSTORE_BASE64" | base64 -d > android/kalligraf.keystore
 
       - name: Build Android APK
-        shell: powershell
-        run: powershell -ExecutionPolicy Bypass -File android/build.ps1
+        run: bash android/build.sh
 
       - name: Upload Android artifact
         uses: actions/upload-artifact@v4
@@ -99,9 +101,3 @@ jobs:
             artifacts/Kalligraf.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # ВАЖНО: Для публичных релизов необходим кастомный keystore.
-      # Текущая сборка использует debug keystore, что не подходит для
-      # публикации в Google Play или распространения пользователям.
-      # Настройте секреты KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
-      # и обновите android/build.ps1 для подписи релизным keystore.
