@@ -33,6 +33,13 @@ describe('телефон: проверка и продолжение', () => {
     // в самом начале — просто с начала
     expect(resumePlan(lines, 5, prof).from).toBe(0);
   });
+
+  it('чужой файл без «ручки вверх» из профиля продолжается с места обрыва, а не с начала', () => {
+    const file = ['G21', 'G90', ...Array.from({ length: 60 }, (_, i) => `G1 X${i} Y${i} F1000`)];
+    const plan = resumePlan(file, 50, prof);
+    expect(plan.from).toBe(51);
+    expect(plan.lines.slice(plan.headLen)).toEqual(file.slice(51));
+  });
 });
 
 describe('телефон: голос и фото', () => {

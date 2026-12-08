@@ -10,6 +10,8 @@ import { Thumb } from '../ui/SheetView';
 import { textPaths } from '../core/generators';
 import { useMemo } from 'react';
 import type { Align } from '../core/layout';
+import { nextStart, notebookLines, originHint } from '../core/notebook';
+import type { SheetTurn } from '../core/gcode';
 
 export function TextLeft({ job }: { job: BuiltJob }) {
   const doc = useApp((s) => s.doc);
@@ -65,6 +67,7 @@ export function TextLeft({ job }: { job: BuiltJob }) {
           </div>
         </div>
       )}
+      {doc.sheet.format === 'spread' && <NotebookBox job={job} />}
       <div className="editor-foot">
         <span><b>{[...doc.text].filter((c) => c.trim()).length}</b> {t('символов')}</span>
         <span><b>{job.lines}</b> {t('строк')}</span>
@@ -119,7 +122,11 @@ export function TextRight() {
       </Section>
 
       <Section title={t('Формат листа')}>
-        <Sel label={t('Формат листа')} value={doc.sheet.format} onChange={(v) => setDoc((d) => ({ ...d, sheet: v === 'custom' ? { ...d.sheet, format: v } : { format: v, w: SHEETS[v][0], h: SHEETS[v][1] } }))}
+        <Sel label={t('Формат листа')} value={doc.sheet.format} onChange={(v) => setDoc((d) => ({
+          ...d, sheet: v === 'custom' ? { ...d.sheet, format: v } : { format: v, w: SHEETS[v][0], h: SHEETS[v][1] },
+          // разворот тетради: клетка 5 мм, строка через клетку
+          ...(v === 'spread' ? { ruling: 'grid' as const, rulingStep: 5, textOpts: { ...d.textOpts, size: Math.min(d.textOpts.size, 5), lineHeight: 10 } } : {}),
+        }))}
           options={[...Object.entries(SHEETS).map(([k, v]) => [k, k === 'notebook' ? t('Тетрадь 165×205') : v[2]] as [Doc['sheet']['format'], string]), ['custom', t('Свой')]]} />
         {doc.sheet.format === 'custom' && (
           <div className="grid2">
@@ -144,6 +151,31 @@ export function TextRight() {
           textOpts: { ...d.textOpts, size: 4, lineHeight: 10, margins: { top: 10, bottom: 5, left: 5, right: 25 }, indent: 10 } }))}
           title="Лист тетради 165×205, клетка 5 мм, строка через клетку, поле справа 25 мм">Режим «Тетрадь в клетку»</button>
       </Section>
+    </div>
+  );
+}
+
+/** Конспект в тетради: как лежит разворот, с какой строки начать, где кончится текст. */
+function NotebookBox({ job }: { job: BuiltJob }) {
+  const doc = useApp((s) => s.doc);
+  const setDoc = useApp((s) => s.setDoc);
+  const nb = doc.notebook;
+  const lines = notebookLines(doc.textOpts);
+  const setNb = (p: Partial<typeof nb>) => setDoc((d) => ({ ...d, notebook: { ...d.notebook, ...p } }));
+  const endSpread = Math.floor(job.end.page / 2) + 1, endPage = (job.end.page % 2) + 1;
+  return (
+    <div style={{ padding: '8px 14px 0' }}>
+      <div className="grid2">
+        <Sel label="Начать на странице" value={String(nb.page)} onChange={(v) => setNb({ page: +v })} options={[['0', 'Левая'], ['1', 'Правая']]} />
+        <Num label={`Со строки (1–${lines})`} value={nb.line + 1} min={1} max={lines} step={1} onChange={(v) => setNb({ line: Math.max(0, Math.min(lines - 1, Math.round(v) - 1)) })} />
+      </div>
+      <Sel<SheetTurn> label="Как лежит тетрадь" value={nb.turn} onChange={(v) => setNb({ turn: v })}
+        options={[['rail', 'Верх страниц — к рельсу машины'], ['clips', 'Верх страниц — к зажимам']]} />
+      <div className="hint" style={{ marginTop: 6 }}>
+        Щёлкните по строке на листе — письмо начнётся с неё. Текст кончится: разворот {endSpread}, {endPage === 1 ? 'левая' : 'правая'} страница, строка {job.end.line + 1}.
+        {' '}Начало листа в «Пульте» — {originHint(nb.turn)} (поле «Где стоит ручка» для разворота не используется).
+      </div>
+      <button className="btn small" style={{ marginTop: 6 }} onClick={() => setNb(nextStart(job.end))} title="Следующий текст начнётся там, где кончится этот">Следующий — с места окончания</button>
     </div>
   );
 }

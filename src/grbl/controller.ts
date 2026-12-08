@@ -16,6 +16,8 @@ export interface StreamProgress {
   error?: string;
   startedAt: number;
   finishedAt?: number;
+  /** Индекс последней подтверждённой строки этого задания (живёт и после того, как запустили другой поток). */
+  lastAcked: number;
 }
 
 type Listener = () => void;
@@ -37,6 +39,9 @@ export class GrblController {
   /** Индекс последней подтверждённой строки задания — для «продолжить после обрыва». */
   lastAckedIndex = -1;
   mode: 'count' | 'simple' = 'count';
+  /** Когда плата последний раз перезагрузилась (пришло «Grbl …») и когда задавали начало листа (G10 L20 / G92). */
+  resetAt = 0;
+  originAt = 0;
 
   private listeners = new Set<Listener>();
   private wco: [number, number, number] | undefined;
@@ -150,6 +155,8 @@ export class GrblController {
     if (/^Grbl /i.test(line)) {
       this.version = line;
       this.bannerSeen = true;
+      // ответ на наш мягкий сброс 0x18 координаты не обнуляет — обнуляет только перезагрузка платы
+      if (Date.now() - this.softResetAt > 3000) this.resetAt = Date.now();
       // Сброс платы: всё, что было в пути, потеряно
       if (this.inflight.length) this.failInflight('Плата перезагрузилась');
       if (this.progress?.running) { this.progress.running = false; this.progress.error = 'Остановлено (сброс)'; }
@@ -165,7 +172,7 @@ export class GrblController {
       if (f) {
         if (line === 'ok') {
           f.resolve?.(f.collected);
-          if (f.idx >= 0) { this.lastAckedIndex = f.idx; if (this.progress) this.progress.acked++; }
+          if (f.idx >= 0) { this.setAcked(f.idx); if (this.progress) this.progress.acked++; }
         } else {
           const ex = explainResponse(line) ?? line;
           this.addLog('error', ex);
@@ -204,7 +211,9 @@ export class GrblController {
     const text = one + '\n';
     this.addLog('tx', one);
     return new Promise((resolve, reject) => {
-      this.inflight.push({ len: text.length, idx: -1, resolve, reject, collected: [] });
+      // начало листа считается заданным только после ok (при тревоге плата ответит error:9)
+      const done = (r: string[]) => { this.noteOrigin(one); resolve(r); };
+      this.inflight.push({ len: text.length, idx: -1, resolve: done, reject, collected: [] });
       t.write(text).catch((e) => reject(e));
       this.emit();
     });
@@ -214,6 +223,7 @@ export class GrblController {
     const t = this.transport;
     if (!t) return;
     if (typeof byte === 'number' && GrblController.blockedRealtime.has(byte)) return;
+    if (byte === 0x18) this.softResetAt = Date.now();
     if (typeof byte === 'string') await t.write(byte);
     else await t.writeByte(byte);
   }
@@ -229,7 +239,7 @@ export class GrblController {
       else if (/^M0\b/i.test(l) || /^M1\b/i.test(l)) messages.set(i, lastComment || 'Пауза');
     });
     this.job = { lines, messages, next: startIndex };
-    this.progress = { total: lines.length, sent: startIndex, acked: startIndex, running: true, paused: false, startedAt: Date.now() };
+    this.progress = { total: lines.length, sent: startIndex, acked: startIndex, running: true, paused: false, startedAt: Date.now(), lastAcked: startIndex - 1 };
     this.lastAckedIndex = startIndex - 1;
     this.addLog('info', `Начато письмо: ${lines.length} строк`);
     this.pump();
@@ -246,7 +256,8 @@ export class GrblController {
       if (!line) {
         job.next++;
         this.progress.sent++; this.progress.acked++;
-        this.lastAckedIndex = job.next - 1;
+        // комментарий «подтверждён» только когда все строки перед ним получили ok
+        if (!this.inflight.some((f) => f.idx >= 0)) this.setAcked(job.next - 1);
         continue;
       }
       const text = line + '\n';
@@ -290,6 +301,24 @@ export class GrblController {
   }
 
   clearProgress() { this.progress = null; this.emit(); }
+
+  private softResetAt = 0;
+
+  private setAcked(i: number) {
+    this.lastAckedIndex = i;
+    if (this.progress) this.progress.lastAcked = i;
+  }
+
+  private noteOrigin(line: string) {
+    if (/^G10\s*L20\b|^G92(?![\d.])/i.test(line)) this.originAt = Date.now();
+  }
+
+  /**
+   * Плата перезагрузилась после момента since и начало листа после этого не задавали заново.
+   * После сброса машинные координаты обнуляются там, где стоит ручка, а смещение G54 остаётся в EEPROM —
+   * старые координаты задания легли бы со сдвигом.
+   */
+  originLostSince(since: number) { return this.resetAt > since && this.originAt < this.resetAt; }
 }
 
 /**
@@ -301,12 +330,20 @@ export function buildResume(lines: string[], lastAcked: number, penUp: string, p
   let x = 0, y = 0;
   const up = penUp.split('\n').map((s) => s.trim()).filter(Boolean);
   const down = penDown.split('\n').map((s) => s.trim()).filter(Boolean);
+  let motion = false; // действует ли модальное движение G0–G3 (строки «X10 Y20» без G — тоже движение)
   for (let i = 0; i <= lastAcked && i < lines.length; i++) {
     const l = lines[i].trim();
     if (up.includes(l)) penIsDown = false;
     else if (down.includes(l)) penIsDown = true;
-    const mx = /X(-?\d*\.?\d+)/i.exec(l), my = /Y(-?\d*\.?\d+)/i.exec(l);
-    if (/^G[01]\b/i.test(l)) { if (mx) x = +mx[1]; if (my) y = +my[1]; }
+    const code = l.replace(/\(.*?\)/g, '').replace(/;.*$/, '');
+    // G10/G28/G30/G92 и $-команды несут X/Y, но это не точка письма
+    if (/^\$|(?:^|[^A-Z])G0*(?:10|28|30|92)(?![\d.])/i.test(code)) continue;
+    const g = /(?:^|[^A-Z])G0*([0-3])(?![\d.])/i.exec(code);
+    if (g) motion = true;
+    if (!motion) continue;
+    const mx = /X\s*(-?\d*\.?\d+)/i.exec(code), my = /Y\s*(-?\d*\.?\d+)/i.exec(code);
+    if (mx) x = +mx[1];
+    if (my) y = +my[1];
   }
   const head = ['G21', 'G90', ...up, `G0 X${x} Y${y}`, ...(penIsDown ? down : [])];
   return { lines: [...head, ...lines.slice(lastAcked + 1)], startIndex: 0 };

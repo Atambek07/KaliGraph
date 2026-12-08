@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as RPE } from '
 import { Maximize, Minus, Plus } from 'lucide-react';
 import type { Path, Pt } from '../core/geometry';
 import { bboxOf } from '../core/geometry';
-import { fromMachine, type MachineProfile } from '../core/gcode';
+import { fromMachine, turnFromBed, type MachineProfile } from '../core/gcode';
 import { groupByColor, toSvgD } from '../job';
 import { simTrace, useMachine } from '../machine';
 import bedUrl from '../assets/guangku-bed.jpg';
@@ -27,6 +27,8 @@ interface Props {
   showSim?: boolean;
   /** Фото стола под листом: где на столе (см) лежит левый нижний угол листа. */
   bed?: { x: number; y: number } | null;
+  /** Щелчок по листу (без перетаскивания) — точка в мм листа. */
+  onPick?: (pt: Pt) => void;
 }
 
 /** Выпрямленное фото стола GUANGKU: 40 px/см, по шкале стола X −1,5…20,5 см, Y −1,5…29,5 см. */
@@ -123,7 +125,16 @@ export function SheetView(p: Props) {
       }
     }
   };
-  const onUp = () => { drag.current = null; setPanning(false); };
+  const onUp = (e: RPE) => {
+    const d = drag.current;
+    drag.current = null;
+    setPanning(false);
+    // щелчок без сдвига — выбор места на листе
+    if (d?.kind === 'pan' && p.onPick && wrap.current && Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) < 4) {
+      const r = wrap.current.getBoundingClientRect();
+      p.onPick([(e.clientX - r.left - ox) / k, (e.clientY - r.top - oy) / k]);
+    }
+  };
 
   // Пути по цветам; плохие (вне поля) — красным
   const layers = useMemo(() => {
@@ -211,9 +222,14 @@ export function SheetView(p: Props) {
     const pr = p.profile;
     const x0 = pr.offsetX, x1 = pr.offsetX + pr.workW / (pr.scaleX || 1);
     const yA = pr.offsetY, yB = pr.offsetY + pr.workH / (pr.scaleY || 1);
-    const [y0, y1] = pr.origin === 'top-left' ? [yA, yB] : [p.h - yB, p.h - yA];
-    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    const bedH = pr.sheetTurn ? pr.sheetW ?? p.h : p.h;
+    const [y0, y1] = pr.origin === 'top-left' ? [yA, yB] : [bedH - yB, bedH - yA];
+    if (!pr.sheetTurn) return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    // лист лежит боком: рамку поля переводим в координаты листа «как читаем»
+    const A = turnFromBed([x0, y0], pr.sheetTurn, pr.sheetW ?? p.w, p.h), B = turnFromBed([x1, y1], pr.sheetTurn, pr.sheetW ?? p.w, p.h);
+    return { x: Math.min(A[0], B[0]), y: Math.min(A[1], B[1]), w: Math.abs(A[0] - B[0]), h: Math.abs(A[1] - B[1]) };
   })();
+  const originPt = fromMachine([0, 0], p.profile, p.h);
 
   const sw = 1.4 / k; // толщина линии ≈ 1.4 px
 
@@ -236,7 +252,7 @@ export function SheetView(p: Props) {
           {p.showWork !== false && (
             <rect x={wa.x} y={wa.y} width={wa.w} height={wa.h} fill="none" stroke="#4dabf7" strokeDasharray={`${4 / k} ${3 / k}`} strokeWidth={1 / k} opacity={0.8} />
           )}
-          {p.showWork !== false && <circle cx={p.profile.offsetX} cy={p.profile.origin === 'top-left' ? p.profile.offsetY : p.h - p.profile.offsetY} r={3 / k} fill="#4dabf7" />}
+          {p.showWork !== false && <circle cx={originPt[0]} cy={originPt[1]} r={3 / k} fill="#4dabf7" />}
           {travelD && <path d={travelD} stroke="#868e96" strokeWidth={0.8 / k} strokeDasharray={`${3 / k} ${3 / k}`} fill="none" opacity={0.7} />}
           {p.anim
             ? <>

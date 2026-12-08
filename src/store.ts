@@ -9,6 +9,7 @@ import type { Path } from './core/geometry';
 import { setLang, type Lang } from './i18n';
 import { defaultCad, type CadDoc } from './core/cad/model';
 import { lockProfile } from './edition';
+import { defaultNotebook, spreadSize, type NotebookSettings } from './core/notebook';
 
 export type Module = 'text' | 'fonts' | 'art' | 'cad' | 'print' | 'control' | 'settings';
 
@@ -26,13 +27,15 @@ export interface ArtItem {
   color?: string;
 }
 
-export interface SheetSpec { format: 'A4' | 'A5' | 'notebook' | 'postcard' | 'custom'; w: number; h: number }
+export interface SheetSpec { format: 'A4' | 'A5' | 'notebook' | 'postcard' | 'spread' | 'custom'; w: number; h: number }
 
 export const SHEETS: Record<Exclude<SheetSpec['format'], 'custom'>, [number, number, string]> = {
   A4: [210, 297, 'A4 210×297'],
   A5: [148, 210, 'A5 148×210'],
   notebook: [165, 205, 'Тетрадь 165×205'],
   postcard: [148, 105, 'Открытка 148×105'],
+  // тетрадь раскрыта на две страницы и лежит на столе боком
+  spread: [spreadSize().w, spreadSize().h, 'Конспект: разворот тетради 2×170×205'],
 };
 
 export interface Doc {
@@ -46,6 +49,8 @@ export interface Doc {
   printRuling: boolean;
   items: ArtItem[];
   cad: CadDoc;
+  /** Разворот тетради: как лежит и с какой строки начать. */
+  notebook: NotebookSettings;
 }
 
 export const defaultDoc = (): Doc => ({
@@ -59,6 +64,7 @@ export const defaultDoc = (): Doc => ({
   printRuling: false,
   items: [],
   cad: defaultCad(),
+  notebook: defaultNotebook(),
 });
 
 export interface SavedState {

@@ -4,7 +4,8 @@ import { builtinFonts, type Font } from '../core/font';
 import { FontsTab } from './FontsTab';
 import { layoutText, defaultTextOptions, type TextOptions } from '../core/layout';
 import { optimizePaths, defaultOptimize } from '../core/optimize';
-import { boundsGcode, estimateJob, formatDuration, generateGcode, type MachineProfile } from '../core/gcode';
+import { boundsGcode, estimateJob, formatDuration, fromMachine, generateGcode, outOfBounds, type MachineProfile, type SheetTurn } from '../core/gcode';
+import { NOTEBOOK, layoutNotebook, nextStart, notebookLines, originHint, pickStart, spreadProfile, spreadSize } from '../core/notebook';
 import { dryRunLines, resumePlan } from './jobs';
 import { appendSpoken, listen, recognizePhoto, signal, unlockAudio, voiceAvailable } from './native';
 import type { Path } from '../core/geometry';
@@ -33,18 +34,18 @@ async function send(lines: string) {
 
 // ── Настройки (хранятся на телефоне) ─────────────────────────────────
 
-type Fmt = 'a4' | 'nb';
+type Fmt = 'a4' | 'nb' | 'sp'; // sp — конспект: разворот тетради, лежит на столе боком
 type Size = 's' | 'm' | 'l';
 type Theme = 'auto' | 'light' | 'dark';
 interface Saved { name: string; text: string }
 interface Settings {
   fmt: Fmt; text: string; fontId: string; size: Size; speed: number; swap: boolean; accuracy: number;
-  startLine: number; saved: Saved[]; recent: string[]; theme: Theme; big: boolean; sound: boolean;
+  startLine: number; startPage: number; turn: SheetTurn; saved: Saved[]; recent: string[]; theme: Theme; big: boolean; sound: boolean;
 }
 const DEFAULTS: Settings = {
   fmt: 'nb', text: 'Привет! Это Каллиграф на телефоне.\nНапишите сюда текст и нажмите «Писать».',
   fontId: 'hw-caveat', size: 'm', speed: MAX_F, swap: false, accuracy: 7,
-  startLine: 1, recent: [], theme: 'auto', big: false, sound: true,
+  startLine: 1, startPage: 0, turn: 'rail', recent: [], theme: 'auto', big: false, sound: true,
   saved: [
     { name: 'Заявление', text: 'Директору\nот ученика\n\nЗаявление.\n\nПрошу ' },
     { name: 'Конспект', text: 'Тема: \n\n1. \n2. \n3. ' },
@@ -61,9 +62,10 @@ function loadSettings(): Settings {
 }
 
 /** То, что нужно, чтобы заново собрать ту же программу и продолжить после обрыва. */
-type Snap = Pick<Settings, 'fmt' | 'text' | 'fontId' | 'size' | 'swap' | 'accuracy' | 'startLine'>;
-interface ResumeInfo { snap: Snap; acked: number; total: number }
-const snapOf = (s: Settings): Snap => ({ fmt: s.fmt, text: s.text, fontId: s.fontId, size: s.size, swap: s.swap, accuracy: s.accuracy, startLine: s.startLine });
+type Snap = Pick<Settings, 'fmt' | 'text' | 'fontId' | 'size' | 'swap' | 'accuracy' | 'startLine'> & Partial<Pick<Settings, 'startPage' | 'turn'>>;
+/** startedAt — старт прерванного потока: сброс платы после него сбивает начало листа (0 — неизвестно). */
+interface ResumeInfo { snap: Snap; acked: number; total: number; startedAt?: number }
+const snapOf = (s: Settings): Snap => ({ fmt: s.fmt, text: s.text, fontId: s.fontId, size: s.size, swap: s.swap, accuracy: s.accuracy, startLine: s.startLine, startPage: s.startPage, turn: s.turn });
 function loadResume(): ResumeInfo | null {
   try { return JSON.parse(localStorage.getItem(RESUME_KEY) || 'null'); } catch { return null; }
 }
@@ -76,11 +78,13 @@ let track: { kind: 'write'; snap: Snap; headLen: number; from: number; total: nu
 const SHEETS: Record<Fmt, { w: number; h: number; name: string }> = {
   a4: { w: 210, h: 297, name: 'A4' },
   nb: { w: 165, h: 205, name: 'Тетрадь' },
+  sp: { ...spreadSize(), name: 'Разворот' },
 };
 // высота букв и шаг строк, мм
 const SIZES: Record<Fmt, Record<Size, [number, number]>> = {
   a4: { s: [4, 7], m: [6, 10], l: [8, 13] },
   nb: { s: [3.5, 10], m: [4, 10], l: [5, 10] }, // в тетради строка — через клетку (10 мм)
+  sp: { s: [3.5, 10], m: [4, 10], l: [5, 10] },
 };
 
 function textOptions(st: Pick<Settings, "fmt" | "size" | "accuracy">): TextOptions {
@@ -110,14 +114,22 @@ function prepare(st: Snap, prof: MachineProfile, userFonts: Font[] = []) {
   const fonts = [...builtinFonts(), ...userFonts];
   const font = fonts.find((f) => f.id === st.fontId) ?? fonts[0];
   const sheet = SHEETS[st.fmt];
+  const fb = font.id === fonts[0].id ? undefined : fonts[0];
   // «Начать со строки N»: пропускаем N−1 строк только на первом листе
   const skip = Math.max(0, Math.round(st.startLine || 1) - 1);
-  const lay = layoutText(String.fromCharCode(10).repeat(skip) + st.text, font, textOptions(st), sheet, font.id === fonts[0].id ? undefined : fonts[0]);
+  const sp = st.fmt === 'sp';
+  const lay = sp
+    ? layoutNotebook(st.text, font, textOptions(st), { page: st.startPage ?? 0, line: skip }, fb)
+    : layoutText(String.fromCharCode(10).repeat(skip) + st.text, font, textOptions(st), sheet, fb);
+  // разворот лежит на столе боком — поворот делает перевод координат в G-коде
+  const bedProf: MachineProfile = sp ? spreadProfile(prof, st.turn ?? 'rail') : prof;
   const pages = lay.pages.map((pg) => optimizePaths(pg.paths, defaultOptimize, [0, 0], pg.groups).paths);
-  const sections = pages.map((paths, i) => ({ paths, pauseMessage: i ? `Положите новый лист (лист ${i + 1})` : undefined }));
-  const lines = generateGcode({ sections, sheetH: sheet.h }, prof).map((l) => limitLine(l));
+  // штрихи вне хода машины: писать такое нельзя (каретка упрётся в край)
+  const bad = pages.reduce((n, paths) => n + outOfBounds(paths, bedProf, sheet.h).length, 0);
+  const sections = pages.map((paths, i) => ({ paths, pauseMessage: i ? (sp ? `Переверните лист тетради (разворот ${i + 1})` : `Положите новый лист (лист ${i + 1})`) : undefined }));
+  const lines = generateGcode({ sections, sheetH: sheet.h }, bedProf).map((l) => limitLine(l));
   const stats = estimateJob(pages.flat(), prof);
-  return { pages, lines, stats, missing: lay.missing };
+  return { pages, lines, stats, missing: lay.missing, end: lay.end, prof: bedProf, bad };
 }
 
 // ── Интерфейс ────────────────────────────────────────────────────────
@@ -178,18 +190,20 @@ export function MobileApp() {
     const off = ctl.subscribe(() => {
       const p = ctl.progress;
       const t = track;
-      if (p?.running && p.message && p.message !== lastMsg && soundRef.current) signal('page');
-      lastMsg = p?.running ? p.message : undefined;
+      // сигнал «смените лист» — когда машина реально встала на M0, а не когда M0 только отправлен
+      const pausedMsg = p?.running && p.paused ? p.message : undefined;
+      if (pausedMsg && pausedMsg !== lastMsg && soundRef.current) signal('page');
+      lastMsg = pausedMsg;
       if (t?.kind === 'write') {
         const orig = Math.min(t.total - 1, ctl.lastAckedIndex - t.headLen + t.from);
         if (p?.running) {
           wasRunning = true;
-          if (Date.now() - lastSave > 1000) { lastSave = Date.now(); saveResume({ snap: t.snap, acked: orig, total: t.total }); }
+          if (Date.now() - lastSave > 1000) { lastSave = Date.now(); saveResume({ snap: t.snap, acked: orig, total: t.total, startedAt: p.startedAt }); }
         } else if (wasRunning) {
           wasRunning = false;
           track = null;
           if (p && !p.error) { saveResume(null); setResume(null); if (soundRef.current) signal('done'); }
-          else { const r = { snap: t.snap, acked: orig, total: t.total }; saveResume(r); setResume(r); }
+          else { const r = { snap: t.snap, acked: orig, total: t.total, startedAt: p?.startedAt }; saveResume(r); setResume(r); }
         }
       } else if (t?.kind === 'test' && p && !p.running) {
         track = null;
@@ -206,6 +220,7 @@ export function MobileApp() {
   }
   function write() {
     if (!job.pages.some((p) => p.length)) return setMsg({ text: 'Напишите текст', bad: true });
+    if (job.bad) return setMsg({ text: `${job.bad} штрихов выходят за ход машины. Уменьшите текст или проверьте, как лежит лист.`, bad: true });
     const snap = snapOf(st);
     if (startJob(job.lines, { kind: 'write', snap, headLen: 0, from: 0, total: job.lines.length })) {
       saveResume(null); setResume(null);
@@ -220,10 +235,13 @@ export function MobileApp() {
   function traceBounds() {
     const paths = job.pages[pg] ?? [];
     if (!paths.length) return setMsg({ text: 'Напишите текст', bad: true });
-    if (startJob(boundsGcode(paths, prof, sheet.h, 1, MAX_F).map((l) => limitLine(l)), { kind: 'test' })) setMsg({ text: 'Обвожу рамку текста' });
+    if (startJob(boundsGcode(paths, job.prof, sheet.h, 1, MAX_F).map((l) => limitLine(l)), { kind: 'test' })) setMsg({ text: 'Обвожу рамку текста' });
   }
   function continueResume() {
     if (!resume) return;
+    // после сброса платы координаты обнулились там, где стоит ручка
+    if (ctl.originLostSince(resume.startedAt ?? 0))
+      return setMsg({ text: 'Плата перезагрузилась, и её координаты сбросились. На «Пульте» поставьте ручку в начало листа и нажмите «Здесь начало листа», затем «Продолжить».', bad: true });
     const rprof = mobileProfile(MAX_F, resume.snap.swap);
     const full = prepare(resume.snap, rprof, userFonts).lines;
     const plan = resumePlan(full, resume.acked, rprof);
@@ -261,7 +279,17 @@ export function MobileApp() {
 
   const pct = pr ? Math.round((pr.acked / Math.max(1, pr.total)) * 100) : 0;
   const fonts = [...builtinFonts().filter((f) => !f.id.startsWith('drafting')), ...userFonts];
-  const maxLine = Math.floor((sheet.h - (st.fmt === 'nb' ? 15 : 20)) / SIZES[st.fmt][st.size][1]);
+  const maxLine = st.fmt === 'sp' ? notebookLines(textOptions(st)) : Math.floor((sheet.h - (st.fmt === 'nb' ? 15 : 20)) / SIZES[st.fmt][st.size][1]);
+  const penPt = pos ? fromMachine([pos[0], pos[1]], job.prof, sheet.h) : null;
+  // тап по развороту — письмо начнётся с этой строки
+  const pickOnSheet = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (st.fmt !== 'sp' || running) return;
+    const m = e.currentTarget.getScreenCTM();
+    if (!m) return;
+    const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+    const s = pickStart([pt.x, pt.y], textOptions(st));
+    set({ startPage: s.page, startLine: s.line + 1 });
+  };
 
   return (
     <div className="m-app">
@@ -274,7 +302,7 @@ export function MobileApp() {
           : <button className="m-btn small primary" disabled={connecting} onClick={connect}>{connecting ? 'Подключаю…' : 'Подключить'}</button>}
       </header>
 
-      {pr?.message && running && (
+      {pr?.message && running && pr.paused && (
         <div className="m-banner">{pr.message}<button className="m-btn small" onClick={() => c.resume()}>Продолжить</button></div>
       )}
       {state === 'Alarm' && (
@@ -283,7 +311,7 @@ export function MobileApp() {
       {resume && !running && (
         <div className="m-banner info">
           <span>Письмо прервано на {Math.round(((resume.acked + 1) / Math.max(1, resume.total)) * 100)}%.
-            <small> Если машину выключали — сначала поставьте ручку в начало листа на «Пульте».</small></span>
+            <small> Если машину переподключали или выключали — сначала поставьте ручку в начало листа на «Пульте».</small></span>
           <span className="m-banner-btns">
             <button className="m-btn small primary" disabled={!c.connected} onClick={continueResume}>Продолжить</button>
             <button className="m-btn small" onClick={() => { saveResume(null); setResume(null); }}>Забыть</button>
@@ -296,9 +324,9 @@ export function MobileApp() {
         {tab === 'write' ? (
           <>
             <div className="m-seg">
-              {(['nb', 'a4'] as Fmt[]).map((f) => (
-                <button key={f} className={st.fmt === f ? 'on' : ''} disabled={running} onClick={() => { set({ fmt: f }); setPage(0); }}>
-                  {f === 'nb' ? 'Тетрадь 165×205' : 'A4 210×297'}
+              {(['nb', 'sp', 'a4'] as Fmt[]).map((f) => (
+                <button key={f} className={st.fmt === f ? 'on' : ''} disabled={running} onClick={() => { set({ fmt: f, startLine: Math.min(st.startLine, f === 'sp' ? notebookLines(textOptions({ ...st, fmt: f })) : st.startLine) }); setPage(0); }}>
+                  {f === 'nb' ? 'Тетрадь' : f === 'sp' ? 'Конспект (разворот)' : 'A4'}
                 </button>
               ))}
             </div>
@@ -342,7 +370,20 @@ export function MobileApp() {
                 ))}
               </div>
             </div>
+            {job.bad > 0 && <div className="m-hint warn">{job.bad} штрихов выходят за ход машины — писать нельзя. Уменьшите текст.</div>}
             {job.missing.length > 0 && <div className="m-hint warn">Нет в почерке: {job.missing.join(' ')} — напишутся печатными.</div>}
+            {st.fmt === 'sp' && (
+              <>
+                <div className="m-seg small">
+                  <button className={st.startPage ? '' : 'on'} disabled={running} onClick={() => set({ startPage: 0 })}>Левая страница</button>
+                  <button className={st.startPage ? 'on' : ''} disabled={running} onClick={() => set({ startPage: 1 })}>Правая страница</button>
+                </div>
+                <div className="m-seg small">
+                  <button className={st.turn === 'rail' ? 'on' : ''} disabled={running} onClick={() => set({ turn: 'rail' })}>Верх — к рельсу</button>
+                  <button className={st.turn === 'clips' ? 'on' : ''} disabled={running} onClick={() => set({ turn: 'clips' })}>Верх — к зажимам</button>
+                </div>
+              </>
+            )}
             <div className="m-stepper">
               <span>Начать со строки</span>
               <button className="m-btn small" disabled={running || st.startLine <= 1} onClick={() => setSt((x) => ({ ...x, startLine: Math.max(1, x.startLine - 1) }))}>−</button>
@@ -351,12 +392,15 @@ export function MobileApp() {
             </div>
 
             <div className="m-sheet-wrap">
-              <svg className="m-sheet" viewBox={`-2 -2 ${sheet.w + 4} ${sheet.h + 4}`} style={{ aspectRatio: `${sheet.w + 4} / ${sheet.h + 4}` }}>
+              <svg className="m-sheet" onClick={pickOnSheet} viewBox={`-2 -2 ${sheet.w + 4} ${sheet.h + 4}`} style={{ aspectRatio: `${sheet.w + 4} / ${sheet.h + 4}` }}>
                 <rect x={0} y={0} width={sheet.w} height={sheet.h} fill="#fffdf6" stroke="#c9c4b5" strokeWidth={0.4} />
-                {st.fmt === 'nb' && <path d={svgD(gridPaths(sheet.w, sheet.h, 5))} stroke="#bcd3ea" strokeWidth={0.25} />}
+                {st.fmt !== 'a4' && <path d={svgD(gridPaths(sheet.w, sheet.h, 5))} stroke="#bcd3ea" strokeWidth={0.25} />}
                 {st.fmt === 'nb' && <path d={`M${sheet.w - 25} 0V${sheet.h}`} stroke="#e8a0a0" strokeWidth={0.35} />}
+                {st.fmt === 'sp' && <path d={`M${NOTEBOOK.field} 0V${sheet.h}M${sheet.w - NOTEBOOK.field} 0V${sheet.h}`} stroke="#e8a0a0" strokeWidth={0.35} />}
+                {st.fmt === 'sp' && <path d={`M${NOTEBOOK.pageW} 0V${sheet.h}`} stroke="#9a9384" strokeWidth={0.6} />}
+                {st.fmt === 'sp' && <path d={`M${NOTEBOOK.pageW - NOTEBOOK.inner} 0V${sheet.h}M${NOTEBOOK.pageW + NOTEBOOK.inner} 0V${sheet.h}`} stroke="#e8a0a0" strokeWidth={0.3} strokeDasharray="2 2" />}
                 <path d={svgD(job.pages[pg] ?? [])} stroke="#22307a" strokeWidth={0.35} fill="none" strokeLinecap="round" strokeLinejoin="round" />
-                {pos && c.connected && <circle cx={pos[0]} cy={-pos[1]} r={2} fill="none" stroke="#e8590c" strokeWidth={0.6} />}
+                {penPt && c.connected && <circle cx={penPt[0]} cy={penPt[1]} r={2} fill="none" stroke="#e8590c" strokeWidth={0.6} />}
               </svg>
             </div>
             {job.pages.length > 1 && (
@@ -364,8 +408,15 @@ export function MobileApp() {
                 {job.pages.map((_, i) => <button key={i} className={i === pg ? 'on' : ''} onClick={() => setPage(i)}>Лист {i + 1}</button>)}
               </div>
             )}
+            {st.fmt === 'sp' && (
+              <div className="m-hint">
+                Нажмите на строку разворота — письмо начнётся с неё. Текст кончится: разворот {Math.floor(job.end.page / 2) + 1}, {job.end.page % 2 ? 'правая' : 'левая'} стр., строка {job.end.line + 1}.
+                {' '}«Здесь начало листа» на «Пульте» — {originHint(st.turn)}.
+                <button className="m-btn small" disabled={running} onClick={() => { const n = nextStart(job.end); set({ startPage: n.page, startLine: n.line + 1 }); }}>Следующий — отсюда</button>
+              </div>
+            )}
             <div className="m-hint">
-              Листов: <b>{job.pages.length}</b> · время ≈ <b>{formatDuration(job.stats.seconds)}</b> · подъёмов ручки: {job.stats.penLifts}
+              {st.fmt === 'sp' ? 'Разворотов' : 'Листов'}: <b>{job.pages.length}</b> · время ≈ <b>{formatDuration(job.stats.seconds)}</b> · подъёмов ручки: {job.stats.penLifts}
             </div>
             <div className="m-grid2">
               <button className="m-btn" disabled={!c.connected || running} onClick={traceBounds}>⬚ Обвести границы</button>

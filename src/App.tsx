@@ -16,7 +16,8 @@ import { CadLeft, CadRight } from './features/cad/CadPanels';
 import { Modal, downloadText, pickFile, safeName } from './ui/controls';
 import { connectSerial, connectSimulator, ctl, disconnect, notifyDone, sim, clearSimTrace, useMachine } from './machine';
 import { emergencyStop, startWriting, togglePause, useAnim } from './actions';
-import { preparePrint } from './printing';
+import { preparePrint, sheetProfile } from './printing';
+import { pickStart } from './core/notebook';
 import { serialSupported } from './grbl/transport';
 import { STATE_RU } from './grbl/codes';
 import { exportFont, importFont } from './core/font';
@@ -56,6 +57,8 @@ function Shell() {
   }, [s.theme]);
   useEffect(() => { document.documentElement.lang = s.lang; }, [s.lang]);
 
+  const spread = doc.sheet.format === 'spread';
+  const sheetProf = useMemo(() => sheetProfile(prof, doc), [prof, doc]);
   // Подготовка к печати (только когда открыт модуль «Печать»)
   const prepared = useMemo(() => (s.module === 'print' ? preparePrint(doc, font, prof, s.optimize, s.printPage) : null), [s.module, doc, font, prof, s.optimize, s.printPage]);
   useEffect(() => { if (s.printPage >= 0) setViewPage(s.printPage); }, [s.printPage]);
@@ -67,9 +70,9 @@ function Shell() {
       if (pp) return { paths: pp.paths, bad: new Set(pp.bad), order: pp.paths };
     }
     const pg = job.pages[page];
-    const bad = outOfBounds(pg.paths, prof, doc.sheet.h);
+    const bad = outOfBounds(pg.paths, sheetProf, doc.sheet.h);
     return { paths: pg.paths, bad: new Set(bad), order: pg.paths };
-  }, [prepared, job, page, prof, doc.sheet.h]);
+  }, [prepared, job, page, sheetProf, doc.sheet.h]);
 
   // Под чертежом бледно показываем остальное содержимое листа (текст, рисунки, рамку)
   const cadBackground = useMemo(() => {
@@ -162,7 +165,7 @@ function Shell() {
           {editingFont ? <GlyphCreator /> : s.module === 'cad' ? <CadView background={cadBackground} /> : (
             <>
               <SheetView
-                w={doc.sheet.w} h={doc.sheet.h} paths={view.paths} bad={view.bad} profile={prof}
+                w={doc.sheet.w} h={doc.sheet.h} paths={view.paths} bad={view.bad} profile={sheetProf}
                 ruling={doc.printRuling ? [] : job.pages[page]?.ruling}
                 travel={anim.travel && s.module === 'print'}
                 anim={s.module === 'print' && anim.on ? { order: view.order, t: anim.t } : null}
@@ -170,11 +173,12 @@ function Shell() {
                 onSelect={s.module === 'art' ? (id) => s.setState({ selectedItem: id }) : undefined}
                 onMoveItem={s.module === 'art' ? (id, dx, dy) => s.setDoc((d) => ({ ...d, items: d.items.map((i) => (i.id === id ? { ...i, x: i.x + dx, y: i.y + dy } : i)) }), { merge: true }) : undefined}
                 showSim={!!sim}
-                bed={s.module === 'print' && anim.bed ? { x: anim.bedX, y: anim.bedY } : null}
+                bed={s.module === 'print' && anim.bed && !spread ? { x: anim.bedX, y: anim.bedY } : null}
+                onPick={spread && s.module === 'text' ? (pt) => s.setDoc((d) => ({ ...d, notebook: { ...d.notebook, ...pickStart(pt, d.textOpts) } })) : undefined}
               />
               {job.pages.length > 1 && (
                 <div className="page-tabs">
-                  {job.pages.map((_, i) => <button key={i} className={i === page ? 'on' : ''} onClick={() => setViewPage(i)}>{t('Лист')} {i + 1}</button>)}
+                  {job.pages.map((_, i) => <button key={i} className={i === page ? 'on' : ''} onClick={() => setViewPage(i)}>{spread ? 'Разворот' : t('Лист')} {i + 1}</button>)}
                 </div>
               )}
               <div className="legend">

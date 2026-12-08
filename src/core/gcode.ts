@@ -3,6 +3,8 @@ import { dist, pathLength, type Path, type Pt } from './geometry';
 
 export type PenMode = 'z' | 'zinv' | 'servo' | 'solenoid' | 'custom';
 export type Origin = 'top-left' | 'bottom-left';
+/** Лист лежит на столе боком (разворот тетради): 'rail' — верх страниц к рельсу машины, 'clips' — к зажимам. */
+export type SheetTurn = 'rail' | 'clips';
 
 export interface MachineProfile {
   id: string;
@@ -30,6 +32,10 @@ export interface MachineProfile {
   safetyMargin: number;   // мм
   restAfterMin: number;   // напоминание об отдыхе моторов, мин (0 — выкл.)
   streaming: 'count' | 'simple';
+  /** Поворот листа на столе на время задания (не настройка машины, в профиль не сохраняется). */
+  sheetTurn?: SheetTurn;
+  /** Ширина повёрнутого листа, мм (нужна для поворота). */
+  sheetW?: number;
 }
 
 export const PEN_PRESETS: Record<Exclude<PenMode, 'custom'>, { up: string; down: string; downDelay: number; upDelay: number }> = {
@@ -67,10 +73,30 @@ const fmt = (n: number) => {
   return (Object.is(r, -0) ? 0 : r).toString();
 };
 
+/**
+ * Лист как читаем (w×h, y вниз) → лист как лежит на столе (h×w, y вниз от начальной точки).
+ * 'rail': верх страниц к рельсу, начало — у верхнего внешнего угла правой страницы.
+ * 'clips': верх страниц к зажимам, начало — у нижнего внешнего угла левой страницы.
+ */
+export function turnToBed(p: Pt, turn: SheetTurn, w: number, h: number): Pt {
+  return turn === 'rail' ? [p[1], w - p[0]] : [h - p[1], p[0]];
+}
+export function turnFromBed(q: Pt, turn: SheetTurn, w: number, h: number): Pt {
+  return turn === 'rail' ? [w - q[1], q[0]] : [q[1], h - q[0]];
+}
+
+/** Лист «как читаем» → лист «как лежит на столе» и его высота на столе. */
+function onBed(p: Pt, prof: MachineProfile, sheetH: number): [Pt, number] {
+  if (!prof.sheetTurn) return [p, sheetH];
+  const w = prof.sheetW ?? sheetH;
+  return [turnToBed(p, prof.sheetTurn, w, sheetH), w];
+}
+
 /** Координаты листа → «прямые» координаты машины (до разворота осей), от начальной точки ручки. */
 export function toWork(p: Pt, prof: MachineProfile, sheetH: number): Pt {
-  const x = (p[0] - prof.offsetX) * prof.scaleX;
-  const y = (prof.origin === 'top-left' ? p[1] : sheetH - p[1]) - prof.offsetY;
+  const [q, bedH] = onBed(p, prof, sheetH);
+  const x = (q[0] - prof.offsetX) * prof.scaleX;
+  const y = (prof.origin === 'top-left' ? q[1] : bedH - q[1]) - prof.offsetY;
   return [x, y * prof.scaleY];
 }
 
@@ -91,7 +117,9 @@ export function fromMachine(m: Pt, prof: MachineProfile, sheetH: number): Pt {
   if (prof.invertY) y = -y;
   x = x / (prof.scaleX || 1) + prof.offsetX;
   y = y / (prof.scaleY || 1) + prof.offsetY;
-  return [x, prof.origin === 'top-left' ? y : sheetH - y];
+  const bedH = prof.sheetTurn ? prof.sheetW ?? sheetH : sheetH;
+  const q: Pt = [x, prof.origin === 'top-left' ? y : bedH - y];
+  return prof.sheetTurn ? turnFromBed(q, prof.sheetTurn, prof.sheetW ?? sheetH, sheetH) : q;
 }
 
 const lines = (s: string) => s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);

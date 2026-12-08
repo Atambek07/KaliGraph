@@ -5,7 +5,7 @@ import type { Prepared } from '../printing';
 import { useApp } from '../store';
 import { Check, Num, Section, Sel, Slider, downloadText, safeName } from '../ui/controls';
 import { t } from '../i18n';
-import { canResume, resumeAfterBreak, sendGcodeFile, startWriting, traceBounds, useAnim } from '../actions';
+import { canResume, lastJob, resumeNeedsOrigin, resumeAfterBreak, sendGcodeFile, startWriting, traceBounds, useAnim } from '../actions';
 import { jobBounds } from '../core/gcode';
 import { pickFile } from '../ui/controls';
 import { SpeedBox } from './SpeedPanel';
@@ -90,7 +90,10 @@ export function PrintRight({ prepared, pageCount }: { prepared: Prepared; pageCo
         <button className="btn" style={{ width: '100%', marginTop: 8 }} onClick={() => downloadText(safeName(name) + '.gcode', prepared.lines.join('\n') + '\n')}><Download />{t('Скачать G-код')} ({prepared.lines.length} строк)</button>
         {canResume() && (
           <div className="warn-box" style={{ marginTop: 10 }}>
-            Письмо прервалось на строке {ctl.lastAckedIndex + 1}. Не двигайте ручку и лист, переподключите машину и нажмите:
+            Письмо прервалось на строке {(lastJob.progress?.lastAcked ?? 0) + 1}. Лист не двигайте.{' '}
+            {resumeNeedsOrigin()
+              ? 'Плата перезагрузилась, и её координаты сбросились: поставьте ручку в левый верхний угол листа и нажмите «Сделать текущую точку началом» в «Пульте». Потом нажмите:'
+              : 'Переподключите машину, если связь пропала, и нажмите:'}
             <button className="btn small accent" style={{ marginTop: 6 }} onClick={resumeAfterBreak}><RotateCcw />Продолжить с места остановки</button>
           </div>
         )}

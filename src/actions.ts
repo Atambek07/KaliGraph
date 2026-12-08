@@ -1,9 +1,10 @@
 // Общие действия: начать письмо, пауза, СТОП, продолжить после обрыва.
 import { create } from 'zustand';
 import { ctl } from './machine';
-import { buildResume } from './grbl/controller';
+import type { StreamProgress } from './grbl/controller';
+import { resumePlan } from './mobile/jobs';
 import { boundsGcode, jobBounds } from './core/gcode';
-import { preparePrint, type Prepared } from './printing';
+import { preparePrint, sheetProfile, type Prepared } from './printing';
 import { findFont, useApp } from './store';
 
 export const useAnim = create<{ playing: boolean; t: number; speed: number; on: boolean; travel: boolean; bed: boolean; bedX: number; bedY: number }>(() => ({
@@ -12,8 +13,11 @@ export const useAnim = create<{ playing: boolean; t: number; speed: number; on: 
   bed: true, bedX: 0, bedY: 0,
 }));
 
-/** Последнее отправленное задание — для «Продолжить с места остановки». */
-export const lastJob: { lines: string[] | null } = { lines: null };
+/**
+ * Последнее отправленное задание — для «Продолжить с места остановки».
+ * progress — его собственный прогресс: обвод границ и тест мастера заменяют ctl.progress, но продолжение не теряется.
+ */
+export const lastJob: { lines: string[] | null; progress: StreamProgress | null } = { lines: null, progress: null };
 
 export function currentPrepared(): Prepared {
   const s = useApp.getState();
@@ -50,6 +54,7 @@ export function startWriting(prepared?: Prepared) {
   lastJob.lines = p.lines;
   try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch { /* нет */ }
   ctl.stream(p.lines);
+  lastJob.progress = ctl.progress;
   s.notify('Пишем! Пауза — пробел, СТОП — Esc.', 'success');
 }
 
@@ -82,6 +87,7 @@ export async function sendGcodeFile(file: File) {
   ctl.mode = prof.streaming;
   lastJob.lines = lines;
   ctl.stream(lines);
+  lastJob.progress = ctl.progress;
   s.notify(`Пишем файл «${file.name}». Пауза — пробел, СТОП — Esc.`, 'success');
 }
 
@@ -93,7 +99,7 @@ export function traceBounds(prepared?: Prepared) {
   const p = prepared ?? currentPrepared();
   const paths = p.sections.flatMap((x) => x.paths);
   const prof = s.profiles.find((x) => x.id === s.activeProfileId) ?? s.profiles[0];
-  const lines = boundsGcode(paths, prof, s.doc.sheet.h);
+  const lines = boundsGcode(paths, sheetProfile(prof, s.doc), s.doc.sheet.h);
   if (!lines.length) return s.notify('Нечего обводить: лист пустой.', 'info');
   ctl.mode = prof.streaming;
   ctl.stream(lines);
@@ -102,18 +108,28 @@ export function traceBounds(prepared?: Prepared) {
 }
 
 export function canResume() {
-  return !!lastJob.lines && !!ctl.progress && !ctl.progress.running && ctl.lastAckedIndex >= 0 && ctl.lastAckedIndex < lastJob.lines.length - 2;
+  const p = lastJob.progress;
+  return !!lastJob.lines && !!p && !p.running && !!p.error && !ctl.progress?.running && p.lastAcked >= 0 && p.lastAcked < lastJob.lines.length - 2;
+}
+
+/** Плата перезагрузилась после начала задания — начало листа надо задать заново, иначе продолжение ляжет со сдвигом. */
+export function resumeNeedsOrigin() {
+  return !!lastJob.progress && ctl.originLostSince(lastJob.progress.startedAt);
 }
 
 export function resumeAfterBreak() {
   const s = useApp.getState();
   if (!lastJob.lines) return;
   if (!ctl.connected) return s.notify('Сначала переподключите машину. Ручку не двигайте — начало координат должно совпасть.', 'error');
+  if (!canResume()) return;
+  if (resumeNeedsOrigin()) return s.notify('Плата перезагрузилась, и её координаты сбросились. Поставьте ручку в начало листа, нажмите «Сделать текущую точку началом» в «Пульте», затем продолжайте.', 'error');
   const prof = s.profiles.find((x) => x.id === s.activeProfileId) ?? s.profiles[0];
-  const r = buildResume(lastJob.lines, ctl.lastAckedIndex, prof.penUp, prof.penDown);
+  // ok от GRBL — «принято в буфер», а не «нарисовано»: отступаем назад до подъёма ручки и перерисовываем штрих
+  const r = resumePlan(lastJob.lines, lastJob.progress!.lastAcked, prof);
   ctl.clearProgress();
   ctl.mode = prof.streaming;
   ctl.stream(r.lines);
   lastJob.lines = r.lines;
+  lastJob.progress = ctl.progress;
   s.notify('Продолжаем с места остановки', 'success');
 }

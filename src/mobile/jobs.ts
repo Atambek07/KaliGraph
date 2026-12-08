@@ -29,8 +29,9 @@ export function resumePlan(lines: string[], lastAcked: number, prof: MachineProf
   const up = new Set(cmdLines(prof.penUp));
   let i = Math.min(lastAcked, lines.length - 1) - backoff;
   while (i >= 0 && !up.has(lines[i].trim())) i--;
-  // i — строка «ручка вверх» (или −1 = с начала); с неё и продолжаем
-  if (i < 0) return { lines, headLen: 0, from: 0 };
+  // i — строка «ручка вверх»; не нашли (чужой файл с другими командами ручки) — с места обрыва, без отступа
+  if (i < 0 && lastAcked <= backoff) return { lines, headLen: 0, from: 0 };
+  if (i < 0) i = Math.min(lastAcked, lines.length - 1);
   const r = buildResume(lines, i, prof.penUp, prof.penDown);
   const headLen = r.lines.length - (lines.length - (i + 1));
   return { lines: r.lines.map((l) => limitLine(l)), headLen, from: i + 1 };

@@ -65,6 +65,14 @@ export interface LayoutResult {
   chars: number;
   /** Ошибки в формулах $…$ (формула с ошибкой пишется как обычный текст). */
   mathErrors: { src: string; message: string }[];
+  /** Где кончился текст: первая свободная строка (лист и строка с 0). */
+  end: { page: number; line: number };
+}
+
+/** Сколько строк помещается на лист. */
+export function linesPerPage(opts: TextOptions, sheet: Sheet): number {
+  const bottomLimit = sheet.h - opts.margins.bottom - (opts.pageNumbers ? opts.size * 2 : 0);
+  return Math.max(1, Math.floor((bottomLimit - opts.margins.top - opts.size) / opts.lineHeight) + 1);
 }
 
 /** Кусок слова: текст или формула. */
@@ -237,7 +245,7 @@ export function layoutText(text: string, font: Font, opts: TextOptions, sheet: S
   let group = 0;
   const bottomLimit = sheet.h - opts.margins.bottom - (opts.pageNumbers ? opts.size * 2 : 0);
   let baseline = opts.margins.top + opts.size;
-  const linesPerPage = Math.max(1, Math.floor((bottomLimit - opts.margins.top - opts.size) / opts.lineHeight) + 1);
+  const perPage = linesPerPage(opts, sheet);
   let lineOnPage = 0;
   const lastVariant = new Map<string, number>();
   let tremorT = 0;
@@ -305,7 +313,7 @@ export function layoutText(text: string, font: Font, opts: TextOptions, sheet: S
   function placeText(word: string, x: number, y: number, lineSlope: number, plain = false): number {
     const cs = [...word];
     let penX = x;
-    const fatigue = plain ? 0 : hp.fatigue * (lineOnPage / linesPerPage);
+    const fatigue = plain ? 0 : hp.fatigue * (lineOnPage / perPage);
     const j = plain ? 0 : 1 + 0.6 * fatigue;
     cs.forEach((ch, i) => {
       chars++;
@@ -388,7 +396,8 @@ export function layoutText(text: string, font: Font, opts: TextOptions, sheet: S
     baseline += opts.lineHeight + extraBelow;
     lineOnPage++;
   }
+  const end = baseline > bottomLimit + 1e-6 ? { page: pages.length + 1, line: 0 } : { page: pages.length, line: lineOnPage };
   if (page.paths.length || !pages.length) finishPage();
 
-  return { pages, missing: [...missing], lines: lines.length, chars, mathErrors };
+  return { pages, missing: [...missing], lines: lines.length, chars, mathErrors, end };
 }

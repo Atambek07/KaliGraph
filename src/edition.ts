@@ -7,5 +7,6 @@ export const LOCK_F = 2000;
 
 /** Привести профиль машины к зафиксированной скорости. */
 export function lockProfile<T extends MachineProfile>(p: T): T {
-  return { ...p, drawSpeed: LOCK_F, travelSpeed: LOCK_F, useG0ForTravel: false };
+  // поворот листа живёт только на время задания — в сохранённый профиль не попадает
+  return { ...p, drawSpeed: LOCK_F, travelSpeed: LOCK_F, useG0ForTravel: false, sheetTurn: undefined, sheetW: undefined };
 }

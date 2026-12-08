@@ -5,6 +5,12 @@ import type { Path } from './core/geometry';
 import type { Font } from './core/font';
 import { buildJob, COLOR_NAMES, groupByColor } from './job';
 import type { Doc } from './store';
+import { spreadProfile } from './core/notebook';
+
+/** Профиль с поворотом листа: разворот тетради лежит на столе боком. */
+export function sheetProfile(prof: MachineProfile, doc: Doc): MachineProfile {
+  return doc.sheet.format === 'spread' ? spreadProfile(prof, doc.notebook.turn) : prof;
+}
 
 export interface PreparedPage { index: number; paths: Path[]; bad: number[]; report: OptimizeReport }
 export interface Prepared {
@@ -17,7 +23,8 @@ export interface Prepared {
   missing: string[];
 }
 
-export function preparePrint(doc: Doc, font: Font, prof: MachineProfile, opt: OptimizeOptions, pageIndex: number): Prepared {
+export function preparePrint(doc: Doc, font: Font, machine: MachineProfile, opt: OptimizeOptions, pageIndex: number): Prepared {
+  const prof = sheetProfile(machine, doc);
   const job = buildJob(doc, font);
   const idx = pageIndex < 0 ? job.pages.map((_, i) => i) : [Math.min(pageIndex, job.pages.length - 1)];
   const pages: PreparedPage[] = [];
@@ -35,7 +42,7 @@ export function preparePrint(doc: Doc, font: Font, prof: MachineProfile, opt: Op
     const byColor = [...groupByColor(paths).entries()];
     byColor.forEach(([color, ps], ci) => {
       const parts: string[] = [];
-      if (n > 0 && ci === 0) parts.push(`Положите новый лист (лист ${pi + 1})`);
+      if (n > 0 && ci === 0) parts.push(doc.sheet.format === 'spread' ? `Переверните лист тетради (разворот ${pi + 1})` : `Положите новый лист (лист ${pi + 1})`);
       const prevColor = sections.length ? sections[sections.length - 1].paths[0]?.color ?? '' : '';
       if (sections.length && color !== prevColor) parts.push(`Вставьте ${COLOR_NAMES[color] ?? color} ручку`);
       sections.push({ paths: ps, pauseMessage: parts.length ? parts.join('. ') : undefined });

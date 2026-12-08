@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronsDown, ChevronsUp, Crosshair, Home, LockOpen, RefreshCw, RotateCcw, Send } from 'lucide-react';
 import { toMachine } from '../core/gcode';
+import { sheetProfile } from '../printing';
 import { GRBL_SETTINGS, STATE_RU } from '../grbl/codes';
 import { ctl, useMachine } from '../machine';
 import { useApp, useProfile } from '../store';
@@ -17,7 +18,9 @@ export async function jog(dx: number, dy: number, step: number) {
   if (!ctl.connected) return s.notify('Машина не подключена', 'error');
   if (ctl.progress?.running) return s.notify('Во время письма двигать ручку нельзя', 'error');
   const h = s.doc.sheet.h;
-  const a = toMachine([0, 0], prof, h), b = toMachine([dx * step, dy * step], prof, h);
+  // стрелки двигают ручку так, как показано на превью (разворот тетради лежит на столе боком)
+  const sp = sheetProfile(prof, s.doc);
+  const a = toMachine([0, 0], sp, h), b = toMachine([dx * step, dy * step], sp, h);
   const mx = b[0] - a[0], my = b[1] - a[1];
   try {
     await ctl.command(`$J=G91 G21 X${fmt(mx)} Y${fmt(my)} F${Math.min(prof.travelSpeed, 4000)}`);

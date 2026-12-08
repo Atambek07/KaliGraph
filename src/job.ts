@@ -6,6 +6,7 @@ import { markup, runGenerator } from './core/generators';
 import type { ArtItem, Doc } from './store';
 import { cadToPaths } from './core/cad/model';
 import { annotate } from './core/cad/annotate';
+import { layoutNotebook, spreadGuides } from './core/notebook';
 
 const genCache = new Map<string, Path[]>();
 
@@ -68,16 +69,24 @@ export interface BuiltJob {
   mathErrors: { src: string; message: string }[];
   lines: number;
   chars: number;
+  /** Где кончился текст (лист и строка с 0); для разворота лист — страница тетради. */
+  end: { page: number; line: number };
 }
 
 export function buildJob(doc: Doc, font: Font): BuiltJob {
   const fallback = builtinFonts()[0];
   const sheet = { w: doc.sheet.w, h: doc.sheet.h };
-  const lay = layoutText(doc.text, font, doc.textOpts, sheet, font.id === fallback.id ? undefined : fallback);
+  const fb = font.id === fallback.id ? undefined : fallback;
+  const lay = doc.sheet.format === 'spread'
+    ? layoutNotebook(doc.text, font, doc.textOpts, doc.notebook, fb)
+    : layoutText(doc.text, font, doc.textOpts, sheet, fb);
   const cadPaths = doc.cad?.entities.length ? cadToPaths(doc.cad, annotate) : [];
   const maxItemPage = Math.max(doc.items.reduce((m, i) => Math.max(m, i.page), 0), cadPaths.length ? doc.cad.page : 0);
   const pageCount = Math.max(lay.pages.length, maxItemPage + 1);
-  const ruling = doc.ruling === 'none' ? [] : markup({ kind: doc.ruling, step: doc.rulingStep, w: sheet.w, h: sheet.h, margin: false });
+  const spread = doc.sheet.format === 'spread';
+  const grid = doc.ruling === 'none' ? [] : markup({ kind: doc.ruling, step: doc.rulingStep, w: sheet.w, h: sheet.h, margin: false });
+  // на развороте показываем поля и корешок; сетку по настоящей тетради не печатаем
+  const ruling = spread ? [...grid, ...spreadGuides()] : grid;
   const pages: BuiltPage[] = [];
   for (let i = 0; i < pageCount; i++) {
     const tp = lay.pages[i] ?? { paths: [], groups: [] };
@@ -89,14 +98,14 @@ export function buildJob(doc: Doc, font: Font): BuiltJob {
       g++;
     }
     if (cadPaths.length && doc.cad.page === i) for (const p of cadPaths) { paths.push(p); groups.push(2e6); }
-    if (doc.printRuling && ruling.length) {
+    if (doc.printRuling && !spread && ruling.length) {
       const rp = ruling.map((p) => ({ ...p, color: undefined }));
       paths.unshift(...rp);
       groups.unshift(...rp.map(() => -1));
     }
     pages.push({ paths, groups, ruling });
   }
-  return { pages, missing: lay.missing, lines: lay.lines, chars: lay.chars, mathErrors: lay.mathErrors };
+  return { pages, missing: lay.missing, lines: lay.lines, chars: lay.chars, mathErrors: lay.mathErrors, end: lay.end };
 }
 
 /** Путь SVG «M…L…» из набора путей (для быстрой отрисовки). */
