@@ -1,6 +1,6 @@
 // Конспект в тетради: текст на разворот (левая + правая страница), начало с любой строки.
 import type { Font } from './font';
-import type { MachineProfile, SheetTurn } from './gcode';
+import { penZ, shiftPenZ, type MachineProfile, type SheetTurn } from './gcode';
 import type { Pt } from './geometry';
 import { layoutText, linesPerPage, type LaidOutPage, type LayoutResult, type TextOptions } from './layout';
 
@@ -26,7 +26,13 @@ export const spreadSize = (nb: NotebookSize = NOTEBOOK) => ({ w: nb.pageW * 2, h
  * Так текст разворота (≈284 мм) помещается в ход машины 300 мм; от угла тетради — не помещается.
  */
 export function spreadProfile(prof: MachineProfile, turn: SheetTurn, nb: NotebookSize = NOTEBOOK): MachineProfile {
-  return { ...prof, sheetTurn: turn, sheetW: nb.pageW * 2, offsetX: 0, offsetY: nb.field };
+  const p: MachineProfile = { ...prof, sheetTurn: turn, sheetW: nb.pageW * 2, offsetX: 0, offsetY: nb.field };
+  // Страницы разной толщины (у одной стороны много листов): ручка каждый раз поднимается
+  // на liftHigh выше и опускается на press глубже — пишет и на тонкой, и не цепляет толстую.
+  const zu = penZ(prof.penUp), zd = penZ(prof.penDown);
+  if (zu === null || zd === null || zu === zd) return p;
+  const dir = Math.sign(zu - zd);
+  return { ...p, penUp: shiftPenZ(p.penUp, dir * (prof.liftHigh ?? 0)), penDown: shiftPenZ(p.penDown, -dir * (prof.press ?? 0)), liftHigh: 0, press: 0 };
 }
 
 export const originHint = (turn: SheetTurn) =>

@@ -125,7 +125,8 @@ export function resumeAfterBreak() {
   if (resumeNeedsOrigin()) return s.notify('Плата перезагрузилась, и её координаты сбросились. Поставьте ручку в начало листа, нажмите «Сделать текущую точку началом» в «Пульте», затем продолжайте.', 'error');
   const prof = s.profiles.find((x) => x.id === s.activeProfileId) ?? s.profiles[0];
   // ok от GRBL — «принято в буфер», а не «нарисовано»: отступаем назад до подъёма ручки и перерисовываем штрих
-  const r = resumePlan(lastJob.lines, lastJob.progress!.lastAcked, prof);
+  // те же команды ручки, что в задании (в тетради они выше/глубже)
+  const r = resumePlan(lastJob.lines, lastJob.progress!.lastAcked, sheetProfile(prof, s.doc));
   ctl.clearProgress();
   ctl.mode = prof.streaming;
   ctl.stream(r.lines);

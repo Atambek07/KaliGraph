@@ -45,7 +45,7 @@ interface Settings {
 const DEFAULTS: Settings = {
   fmt: 'nb', text: 'Привет! Это Каллиграф на телефоне.\nНапишите сюда текст и нажмите «Писать».',
   fontId: 'hw-caveat', size: 'm', speed: MAX_F, swap: false, accuracy: 7,
-  startLine: 1, startPage: 0, turn: 'rail', press: 1, lift: 3, recent: [], theme: 'auto', big: false, sound: true,
+  startLine: 1, startPage: 0, turn: 'rail', press: 1.5, lift: 4, recent: [], theme: 'auto', big: false, sound: true,
   saved: [
     { name: 'Заявление', text: 'Директору\nот ученика\n\nЗаявление.\n\nПрошу ' },
     { name: 'Конспект', text: 'Тема: \n\n1. \n2. \n3. ' },
@@ -230,7 +230,7 @@ export function MobileApp() {
   }
   function dryRun() {
     if (!job.pages.some((p) => p.length)) return setMsg({ text: 'Напишите текст', bad: true });
-    if (startJob(dryRunLines(job.lines, prof), { kind: 'test' })) setMsg({ text: 'Проверка: ручка не опускается' });
+    if (startJob(dryRunLines(job.lines, job.prof), { kind: 'test' })) setMsg({ text: 'Проверка: ручка не опускается' });
   }
   function traceBounds() {
     const paths = job.pages[pg] ?? [];
@@ -244,8 +244,9 @@ export function MobileApp() {
       return setMsg({ text: 'Плата перезагрузилась, и её координаты сбросились. На «Пульте» поставьте ручку в начало листа и нажмите «Здесь начало листа», затем «Продолжить».', bad: true });
     // у старых снимков нажима и высокого подъёма не было — собираем ту же программу без них
     const rprof = mobileProfile(MAX_F, resume.snap.swap, resume.snap.press ?? 0, resume.snap.lift ?? 0);
-    const full = prepare(resume.snap, rprof, userFonts).lines;
-    const plan = resumePlan(full, resume.acked, rprof);
+    const pre = prepare(resume.snap, rprof, userFonts);
+    const full = pre.lines;
+    const plan = resumePlan(full, resume.acked, pre.prof); // команды ручки — как в задании (в тетради выше/глубже)
     startJob(plan.lines, { kind: 'write', snap: resume.snap, headLen: plan.headLen, from: plan.from, total: full.length });
   }
 
@@ -510,7 +511,7 @@ function Pult({ prof, st, set, running, guard, setMsg }: {
         <b>{st.lift}</b>
         <button className="m-btn small" disabled={running || st.lift >= 6} onClick={() => set({ lift: Math.min(6, st.lift + 1) })}>＋</button>
       </div>
-      <div className="m-hint">Если ручка не дописывает на тонкой стороне тетради — добавьте нажим. Если чертит линии при переходе на новую строку или другую страницу — добавьте подъём.</div>
+      <div className="m-hint">Если ручка не дописывает на тонкой стороне тетради — добавьте нажим. Если чертит линии по толстой стороне — добавьте подъём. В «Конспекте» подъём действует на каждую букву, на листе — только на переходах на новую строку.</div>
 
       <div className="m-section">Вид и сигналы</div>
       <div className="m-seg small">

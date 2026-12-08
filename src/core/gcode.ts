@@ -32,8 +32,11 @@ export interface MachineProfile {
   safetyMargin: number;   // мм
   restAfterMin: number;   // напоминание об отдыхе моторов, мин (0 — выкл.)
   streaming: 'count' | 'simple';
-  /** На длинных переездах (новая строка, другая страница) ручка поднимается выше на столько мм. 0 — выкл. */
+  /** На длинных переездах (новая строка, другая страница) ручка поднимается выше на столько мм. 0 — выкл.
+   *  В тетради (разворот) — выше при каждом подъёме: страницы разной толщины. */
   liftHigh?: number;
+  /** В тетради ручка опускается глубже на столько мм (пружина держателя прижмёт и к тонкой стороне). */
+  press?: number;
   /** Поворот листа на столе на время задания (не настройка машины, в профиль не сохраняется). */
   sheetTurn?: SheetTurn;
   /** Ширина повёрнутого листа, мм (нужна для поворота). */
@@ -65,7 +68,7 @@ export function defaultProfile(): MachineProfile {
     drawSpeed: 3000, travelSpeed: 5000, accel: 500,
     workW: 180, workH: 250, origin: 'top-left', invertX: false, invertY: true, swapXY: false,
     scaleX: 1, scaleY: 1, offsetX: 0, offsetY: 0, useG0ForTravel: true, safetyMargin: 0,
-    restAfterMin: 40, streaming: 'count', liftHigh: 3,
+    restAfterMin: 40, streaming: 'count', liftHigh: 4, press: 1.5,
     ...guangkuProfile(),
   };
 }
@@ -194,6 +197,7 @@ export function generateGcode(job: GcodeJob, prof: MachineProfile): string[] {
 
 // ── Скорость ручки (ось Z) ───────────────────────────────────────────
 
+export const penZ = (cmd: string) => zOf(cmd);
 const zOf = (cmd: string) => { const m = /Z\s*(-?\d*\.?\d+)/i.exec(cmd); return m ? parseFloat(m[1]) : null; };
 const fOf = (cmd: string) => { const m = /\bF\s*(\d*\.?\d+)/i.exec(cmd); return m ? parseFloat(m[1]) : null; };
 

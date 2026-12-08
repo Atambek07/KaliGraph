@@ -89,4 +89,15 @@ describe('конспект: разворот тетради', () => {
     const plain = layoutText(md.repeat(20), font, notebookOptions(opts), { w: NOTEBOOK.pageW, h: NOTEBOOK.pageH });
     expect(withGaps.lines).toBeLessThan(plain.lines); // пустые строки больше не тратят место
   });
+
+  it('в тетради каждый подъём выше и нажим глубже; продолжение и проверка без чернил это понимают', () => {
+    const base = defaultProfile(); // GUANGKU: пишет Z3, поднята Z-1.5, подъём выше 4, нажим 1.5
+    const p = spreadProfile(base, 'rail');
+    expect(p.penUp).toMatch(/Z-5.5 /);
+    expect(p.penDown).toMatch(/Z4.5 /);
+    const lay = layoutNotebook(long, font, opts, { page: 0, line: 0 });
+    const lines = generateGcode({ sections: [{ paths: lay.pages[0].paths }], sheetH: H }, p);
+    expect(lines.some((l) => /Z-1.5 /.test(l))).toBe(false);   // обычной низкой высоты больше нет
+    expect(lines.filter((l) => l === p.penDown.trim()).length).toBeGreaterThan(100);
+  });
 });

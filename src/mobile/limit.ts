@@ -40,7 +40,8 @@ export function mobileProfile(speed: number, swapPen: boolean, press = 0, lift =
   if (swapPen) p = { ...p, penUp: base.penDown, penDown: base.penUp };
   const zu = /Z\s*(-?\d*\.?\d+)/i.exec(p.penUp), zd = /Z\s*(-?\d*\.?\d+)/i.exec(p.penDown);
   if (press && zu && zd) p = { ...p, penDown: shiftPenZ(p.penDown, Math.sign(parseFloat(zd[1]) - parseFloat(zu[1])) * press) };
-  p = { ...p, liftHigh: lift };
+  // нажим уже учтён в penDown — в развороте второй раз не добавляем
+  p = { ...p, liftHigh: lift, press: 0 };
   return penFeed(p) === null ? p : { ...p, ...withPenFeed(p, Math.min(MAX_F, PEN_F)) };
 }
 
