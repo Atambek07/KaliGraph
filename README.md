@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/Atambek07/KaliGraph)](https://github.com/Atambek07/KaliGraph/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Live Demo](https://img.shields.io/badge/demo-online-success)](https://atambek07.github.io/KaliGraph/)
-[![Android APK](https://img.shields.io/badge/android-v1.5-blue)](https://github.com/Atambek07/KaliGraph/releases)
+[![Android APK](https://img.shields.io/badge/android-v0.2.0-blue)](https://github.com/Atambek07/KaliGraph/releases)
 
 Kalligraf is a web- and mobile-controlled software application for GRBL-based pen plotters and writing robots (such as GUANGKU). It renders authentic handwritten texts with Cyrillic and regional support, converts vector graphics, photos, formulas, and QR codes into G-code toolpaths, and streams jobs directly over Web Serial or Android USB OTG. Designed with offline-first PWA capabilities, local OCR custom handwriting training, and strict safety constraints for precision robotic writing.
 

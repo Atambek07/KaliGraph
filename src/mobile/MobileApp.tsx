@@ -167,6 +167,11 @@ export function MobileApp() {
         await ctl.attach(limitedTransport(await SerialTransport.open(port, 115200)));
       } else throw new Error('Откройте приложение «Каллиграф» на телефоне — в обычном браузере USB нет.');
       setMsg({ text: 'Машина подключена' });
+      // плата могла остаться на паузе с командами прошлого письма (приложение закрыли во время письма)
+      setTimeout(() => {
+        if (ctl.status.state.startsWith('Hold') && !ctl.progress?.running)
+          setMsg({ text: 'Машина стоит на паузе с командами прошлого письма. Нажмите «СТОП» — команды сбросятся, ручка поднимется.', bad: true });
+      }, 1200);
     } catch (e) {
       setMsg({ text: String((e as Error).message || e), bad: true });
     } finally { setConnecting(false); }
@@ -280,7 +285,7 @@ export function MobileApp() {
   }, [st.theme, st.big]);
 
   const pct = pr ? Math.round((pr.acked / Math.max(1, pr.total)) * 100) : 0;
-  const fonts = [...builtinFonts().filter((f) => !f.id.startsWith('drafting')), ...userFonts];
+  const fonts = [...builtinFonts(), ...userFonts]; // как на компьютере, вместе с чертёжными
   const maxLine = st.fmt === 'sp' ? notebookLines(textOptions(st)) : Math.floor((sheet.h - (st.fmt === 'nb' ? 15 : 20)) / SIZES[st.fmt][st.size][1]);
   const penPt = pos ? fromMachine([pos[0], pos[1]], job.prof, sheet.h) : null;
   // тап по развороту — письмо начнётся с этой строки
